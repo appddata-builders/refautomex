@@ -28,7 +28,7 @@ const tiendaDelInicio = async () => {
     return await leerInicioTienda();
   } catch (error) {
     console.error('[inicio] No se pudo leer el catalogo:', error.message);
-    return { modelos: [], masVendidos: [] };
+    return { vehiculos: [], modelos: [], masVendidos: [] };
   }
 };
 

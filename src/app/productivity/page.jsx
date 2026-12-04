@@ -9,6 +9,7 @@ import { refrescarPermisos, usePermisosMenu } from '@/app/lib/use-permisos-menu'
 import Home from '@/app/components/productivity/home';
 import Settings from '@/app/components/productivity/settings';
 import Tickets from '@/app/components/productivity/sales/tickets';
+import Quotes from '@/app/components/productivity/sales/quotes';
 import Devolution from '@/app/components/productivity/sales/devolution';
 import History from '@/app/components/productivity/sales/history';
 import Personal from '@/app/components/productivity/services/personal';
@@ -64,6 +65,7 @@ export default function Productivity() {
       case 'home': return <Home />;
       case 'user-settings': return <Settings />;
       case 'tickets': return <Tickets />;
+      case 'quotes': return <Quotes />;
       case 'devolution': return <Devolution />;
       case 'history': return <History />;
       case 'warehouse': return <Warehouse />;

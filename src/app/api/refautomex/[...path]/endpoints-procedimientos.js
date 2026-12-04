@@ -44,24 +44,38 @@ const faltan = (detalle) => ({
 // ese null como la ruta principal y pedia a S3 `.../undefined`.
 //
 // Lo que decide si un producto esta en el sitio es tener renglon en WEB (se
-// activa desde Inventarios) y estar activo. El original pedia ademas
-// idgrupo > 0, y de 125 productos en WEB el sitio mostraba 8. Sin grupo (el 0,
-// "Not asigned") sale con grupo vacio y el sitio lo pone en "Otros".
-const getProducts = async () => ({
-  cuerpo: await llamar(
-    `SELECT p.num_parte, p.descripcion, d.precio,
-            CASE WHEN p.idgrupo > 0 THEN g.grupo END AS grupo,
-            CASE WHEN p.idgrupo > 0 THEN g.idgrupo END AS idgrupo, d.existencia,
-            COALESCE(json_agg(i.ruta) FILTER (WHERE i.ruta IS NOT NULL), '[]'::json) AS rutas
-       FROM producto p
-       LEFT JOIN grupo g USING (idgrupo)
-       INNER JOIN detalle d USING (num_parte)
-       INNER JOIN sucursal s USING (idsucursal)
-       LEFT JOIN imagenes i USING (num_parte)
-      WHERE p.status = 'A' AND sucursal = 'WEB'
-      GROUP BY p.num_parte, p.descripcion, d.precio, g.grupo, g.idgrupo, p.idgrupo, d.existencia`
-  ),
-});
+// activa desde Inventarios), estar activo y tener precio: los de Optimo sin
+// precio en la lista estan en WEB con precio 0 y no se venden. El original
+// pedia ademas idgrupo > 0, y de 125 productos en WEB el sitio mostraba 8. Sin
+// grupo (el 0, "Not asigned") sale con grupo vacio y el sitio lo pone en "Otros".
+//
+// `categoria` (la subcategoria de ztellarcar) decide el tamano del envio
+// (lib/envio.js) y `vehiculos` ([marca, modelo, desde, hasta], de
+// producto_vehiculo) el filtro por auto. producto_vehiculo la crea
+// scripts/optimo-importar.mjs: sin ella se responde sin vehiculos.
+const sqlProductosWeb = (conVehiculos) => `
+    SELECT p.num_parte, p.descripcion, d.precio,
+           CASE WHEN p.idgrupo > 0 THEN g.grupo END AS grupo,
+           CASE WHEN p.idgrupo > 0 THEN g.idgrupo END AS idgrupo, d.existencia,
+           NULLIF(c.categoria, 'Sin categoría') AS categoria,
+           COALESCE((SELECT json_agg(i.ruta ORDER BY i."idImagen") FROM imagenes i WHERE i.num_parte = p.num_parte), '[]'::json) AS rutas
+           ${conVehiculos ? `, COALESCE((SELECT json_agg(json_build_array(v.marca, v.modelo, v.desde, v.hasta) ORDER BY v.posicion)
+                                   FROM producto_vehiculo v WHERE v.num_parte = p.num_parte), '[]'::json) AS vehiculos` : ''}
+      FROM producto p
+      JOIN detalle d ON d.num_parte = p.num_parte
+      JOIN sucursal s ON s.idsucursal = d.idsucursal AND s.sucursal = 'WEB'
+      LEFT JOIN grupo g ON g.idgrupo = p.idgrupo
+      LEFT JOIN categoria c ON c.idcategoria = p.idcategoria
+     WHERE p.status = 'A' AND d.precio > 0`;
+
+const getProducts = async () => {
+  try {
+    return { cuerpo: await llamar(sqlProductosWeb(true)) };
+  } catch (error) {
+    if (error?.code !== '42P01') throw error;
+    return { cuerpo: await llamar(sqlProductosWeb(false)) };
+  }
+};
 
 // GetAllExistingUsers()
 const getAllUsers = async () => ({

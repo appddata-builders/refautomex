@@ -134,12 +134,15 @@ export default function MenuSlide({menuItems, callsToAction, selectedLanguage, p
                             <div className="grid grid-cols-2 divide-x divide-gray-900/5 ">
                                 {callsToAction.map((action) => {
                                     const isActionActive = pathPage === action.href;
+                                    // El carrito abre el carrito lateral; la cuenta navega.
+                                    const Contenedor = action.onClick ? 'button' : Link;
+                                    const propiedades = action.onClick
+                                        ? { type: 'button', onClick: () => { setMobileMenuOpen(false); action.onClick(); } }
+                                        : { passHref: true, href: { pathname: action.href, query: { lang: selectedLanguage } }, onClick: () => setMobileMenuOpen(false) };
                                     return (
-                                        <Link
-                                            passHref
+                                        <Contenedor
                                             key={action.key}
-                                            href={{ pathname: action.href, query: { lang: selectedLanguage } }}
-                                            onClick={() => setMobileMenuOpen(false)}
+                                            {...propiedades}
                                             className={`
                                             group relative flex items-center justify-center gap-x-6 my-0.5 p-2 bg-[rgb(var(--color-card))] text-[rgb(var(--color-text))]
                                             ${isActionActive ? '' : 'shadow shadow-[rgb(var(--color-text))]/10'}
@@ -162,20 +165,23 @@ export default function MenuSlide({menuItems, callsToAction, selectedLanguage, p
                                             <div className="relative">
                                                 <p className='text-md my-2'>{action.name}</p>
                                             </div>
-                                        </Link>
+                                        </Contenedor>
                                     );
                                 })}
                             </div>
                             <nav className="flex-1 space-y-2 px-4 pt-3 border-t border-gray-200">
                             {menuItems.map((item) => {
-                                const isActive = pathPage === item.link;
-                                const Icon = isActive ? item.activeIcon ?? item.icon : item.icon;
+                                const isActive = Boolean(item.link) && pathPage === item.link;
+                                const Icon = isActive || item.relleno ? item.activeIcon ?? item.icon : item.icon;
+                                // Un elemento con onClick (Vehiculo) abre algo en vez de navegar.
+                                const Contenedor = item.onClick ? 'button' : Link;
+                                const propiedades = item.onClick
+                                    ? { type: 'button', className: 'block w-full text-left', onClick: () => { setMobileMenuOpen(false); item.onClick(); } }
+                                    : { href: { pathname: item.link, query: { lang: selectedLanguage } }, passHref: true, onClick: () => setMobileMenuOpen(false) };
                                 return (
-                                <Link
+                                <Contenedor
                                     key={item.key}
-                                    href={{ pathname: item.link, query: { lang: selectedLanguage } }}
-                                    passHref
-                                    onClick={() => setMobileMenuOpen(false)}
+                                    {...propiedades}
                                 >
                                     <motion.div
                                         variants={itemVariants}
@@ -192,7 +198,7 @@ export default function MenuSlide({menuItems, callsToAction, selectedLanguage, p
                                             <p className='text-md my-2'>{item.name}</p>
                                         </div>
                                     </motion.div>
-                                </Link>
+                                </Contenedor>
                                 );
                             })}
                             </nav>

@@ -4,9 +4,10 @@ import { useState, useEffect, useContext } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
   PiUsersThree, PiUsersThreeFill,
-  PiEnvelopeSimple, PiEnvelopeSimpleFill,
+  PiCarProfile, PiCarProfileFill,
   PiSealPercent, PiSealPercentFill,
   PiStorefront, PiStorefrontFill,
+  PiToolbox, PiToolboxFill,
   PiUserCircle, PiShoppingCartSimple,
 } from 'react-icons/pi';
 import { AuthContext } from '@/app/lib/auth-tracker';
@@ -16,10 +17,16 @@ import { useTranslation } from '@/app/lib/text/text-provider';
 import RefautomexLogo from '@/app/components/refautomex-logo';
 import ShiftModeButton from '@/app/components/principal/shiftmode-button';
 import LangModeButton from '@/app/components/principal/langmode-button';
-import WhatsAppButton from '@/app/components/principal/whatsapp-button';
 import Link from 'next/link';
 import MenuSlide, { AuroraPill, BOTON_REDONDO, CartBadge } from './menu-slide';
 import NavbarPanel from '@/app/components/productivity/navbar-panel';
+import VehicleGarage from '@/app/components/principal/vehicle-garage';
+import ChatAssistant from '@/app/components/principal/chat-assistant';
+import CartDrawer from '@/app/components/principal/cart/cart-drawer';
+import CartToast from '@/app/components/principal/cart/cart-toast';
+import { carritoUi } from '@/app/lib/carrito-ui';
+import { useVehiculo } from '@/app/lib/use-vehiculo';
+import { etiquetaCorta } from '@/app/lib/vehiculos';
 
 /**
  * Las secciones. El icono crece con el texto (1.25em) para que siempre vaya a
@@ -29,22 +36,28 @@ import NavbarPanel from '@/app/components/productivity/navbar-panel';
 const MenuItems = ({ items, selectedLanguage, pathPage }) => (
   <ul className="col-start-2 row-start-1 hidden items-center gap-1 lg:flex">
     {items.map((item) => {
-      const isActive = pathPage === item.link;
-      const Icon = isActive ? item.activeIcon : item.icon;
+      const isActive = Boolean(item.link) && pathPage === item.link;
+      const Icon = isActive || item.relleno ? item.activeIcon : item.icon;
+      const clase = 'group relative flex items-center gap-2 rounded-full px-4 py-2 text-[15px] font-semibold text-[rgb(var(--color-text))] transition-colors duration-300 hover:bg-[rgb(var(--color-card))] xl:text-base';
+      const contenido = (
+        <>
+          {isActive && <AuroraPill layoutId="navbar-activo" />}
+          <Icon
+            aria-hidden="true"
+            className="relative size-[1.25em] shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:-rotate-6"
+          />
+          <span className="relative">{item.name}</span>
+        </>
+      );
       return (
         <li key={item.key}>
-          <Link
-            href={`${item.link}?lang=${selectedLanguage}`}
-            aria-current={isActive ? 'page' : undefined}
-            className="group relative flex items-center gap-2 rounded-full px-4 py-2 text-[15px] font-semibold text-[rgb(var(--color-text))] transition-colors duration-300 hover:bg-[rgb(var(--color-card))] xl:text-base"
-          >
-            {isActive && <AuroraPill layoutId="navbar-activo" />}
-            <Icon
-              aria-hidden="true"
-              className="relative size-[1.25em] shrink-0 transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:-rotate-6"
-            />
-            <span className="relative">{item.name}</span>
-          </Link>
+          {item.onClick ? (
+            <button type="button" onClick={item.onClick} title={item.title} className={clase}>{contenido}</button>
+          ) : (
+            <Link href={`${item.link}?lang=${selectedLanguage}`} aria-current={isActive ? 'page' : undefined} className={clase}>
+              {contenido}
+            </Link>
+          )}
         </li>
       );
     })}
@@ -63,16 +76,31 @@ export default function Navbar() {
   const [imgError, setImgError] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState('es');
   const id = userData?.idusuario;
+  const vehiculo = useVehiculo();
+  const [garajeAbierto, setGarajeAbierto] = useState(false);
   const menuItems = [
     { key: 1, name: t('navbar.about'), link: '/section/about', icon: PiUsersThree, activeIcon: PiUsersThreeFill },
-    { key: 2, name: t('navbar.contact'), link: '/section/contact', icon: PiEnvelopeSimple, activeIcon: PiEnvelopeSimpleFill },
     { key: 3, name: t('navbar.promotions'), link: '/section/promotion', icon: PiSealPercent, activeIcon: PiSealPercentFill },
     { key: 4, name: t('navbar.products'), link: '/section/products', icon: PiStorefront, activeIcon: PiStorefrontFill },
+    { key: 7, name: t('navbar.solutions'), link: '/section/solutions', icon: PiToolbox, activeIcon: PiToolboxFill },
   ];
+  // Contacto vive ahora al final de Nosotros. El auto del cliente va a la
+  // derecha, junto a la cuenta; en el celular, dentro del menu.
+  const itemVehiculo = {
+    key: 2,
+    name: vehiculo?.anio ? etiquetaCorta(vehiculo) : t('navbar.vehicle'),
+    title: t('vehicle.garageTitle'),
+    onClick: () => setGarajeAbierto(true),
+    icon: PiCarProfile,
+    activeIcon: PiCarProfileFill,
+    relleno: Boolean(vehiculo?.anio),
+  };
+  menuItems.push(itemVehiculo);
   const accountHref = isAuthenticated ? '/section/refautomex' : '/section/account';
   const callsToAction = [
     { key: 5, kind: 'account', name: t('navbar.account'), href: accountHref, icon: PiUserCircle },
-    { key: 6, kind: 'cart', name: t('navbar.shopping'), href: '/section/shopping', icon: PiShoppingCartSimple },
+    // El carrito abre el carrito lateral, como en ztellarcar; de ahi se va a pagar.
+    { key: 6, kind: 'cart', name: t('navbar.shopping'), href: '/section/shopping', icon: PiShoppingCartSimple, onClick: carritoUi.abrir },
   ];
   const showAvatar = Boolean(id) && Boolean(profileImageUrl) && !imgError;
 
@@ -113,12 +141,12 @@ export default function Navbar() {
     <header className="pointer-events-none fixed inset-x-0 top-0 z-20 px-2 pt-3 sm:px-4">
       {/* Los botones flotantes van fuera del <nav>: su backdrop-blur haria que
           `fixed` se midiera contra la barra y no contra la pantalla. */}
+      {/* Tema (desde md; en el celular va en la barra) e idioma, juntos en una columna. */}
       <div className="pointer-events-auto fixed bottom-3 left-3 z-50 flex flex-col items-center gap-2">
+        <div className="hidden md:block">
+          <ShiftModeButton />
+        </div>
         <LangModeButton />
-        <WhatsAppButton />
-      </div>
-      <div className="pointer-events-auto fixed bottom-35 left-3 z-50 hidden md:block">
-        <ShiftModeButton />
       </div>
 
       {/* Tres columnas: en el celular el logo queda al centro; desde lg va a la
@@ -141,20 +169,32 @@ export default function Navbar() {
           <RefautomexLogo classAttr="h-12 w-auto lg:h-14" />
         </Link>
 
-        <MenuItems items={menuItems} selectedLanguage={selectedLanguage} pathPage={pathname} />
+        <MenuItems items={menuItems.filter((item) => item !== itemVehiculo)} selectedLanguage={selectedLanguage} pathPage={pathname} />
 
         <div className="col-start-3 row-start-1 flex items-center gap-2 justify-self-end">
+          {/* El auto del cliente, junto a la cuenta (en el celular va en el menu). */}
+          <button
+            type="button"
+            onClick={itemVehiculo.onClick}
+            title={itemVehiculo.title}
+            className="group hidden h-11 items-center gap-2 rounded-full border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg))] px-4 text-sm font-semibold text-[rgb(var(--color-text))] shadow-sm transition hover:bg-[rgb(var(--color-card))] lg:flex"
+          >
+            <itemVehiculo.activeIcon className={`size-5 transition-transform group-hover:-rotate-6 ${itemVehiculo.relleno ? 'text-[rgb(var(--color-galaxy))]' : ''}`} aria-hidden="true" />
+            <span className="max-w-[9rem] truncate">{itemVehiculo.name}</span>
+          </button>
           {callsToAction.map((action) => {
             const isActive = pathname === action.href;
             const isAccount = action.kind === 'account';
+            const Contenedor = action.onClick ? 'button' : Link;
             return (
               // La cuenta va dentro del menu en pantallas chicas; el carrito siempre a la vista.
               <div key={action.key} className={isAccount ? 'hidden lg:block' : undefined}>
-                <Link
-                  href={`${action.href}?lang=${selectedLanguage}`}
+                <Contenedor
+                  {...(action.onClick
+                    ? { type: 'button', onClick: action.onClick, 'data-cart-target': action.kind === 'cart' ? '' : undefined }
+                    : { href: `${action.href}?lang=${selectedLanguage}`, 'aria-current': isActive ? 'page' : undefined })}
                   aria-label={action.name}
                   title={action.name}
-                  aria-current={isActive ? 'page' : undefined}
                   className={`${BOTON_REDONDO} ${isActive ? 'ring-2 ring-[rgb(var(--color-galaxy))]' : ''}`}
                 >
                   {isAccount && showAvatar ? (
@@ -168,7 +208,7 @@ export default function Navbar() {
                     <action.icon className="size-[22px]" aria-hidden="true" />
                   )}
                   {action.kind === 'cart' && <CartBadge count={cartItemCount} />}
-                </Link>
+                </Contenedor>
               </div>
             );
           })}
@@ -184,6 +224,11 @@ export default function Navbar() {
           </div>
         </div>
       </nav>
+      <VehicleGarage abierto={garajeAbierto} onCerrar={() => setGarajeAbierto(false)} lang={selectedLanguage} />
+      {/* El asistente de ztellarcar, abajo a la derecha (el boton de idioma va a la izquierda). */}
+      <ChatAssistant lang={selectedLanguage} />
+      <CartDrawer lang={selectedLanguage} />
+      <CartToast />
     </header>
   );
 }

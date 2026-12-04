@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { consultar } from '@/app/lib/refautomex-db';
 import { exigirCuenta } from '@/app/lib/sesion-auth';
 import { ofertasVigentesDe } from '@/app/lib/promociones-db';
+import { COMPRA_MINIMA, DIAS_ENTREGA, claseEnvio, cotizarEnvio, enviaA } from '@/app/lib/envio';
+import { buscarCupon } from '@/app/lib/cupones-stripe';
 import getStripe from '../orders/stripe-client';
 
 const generateFriendlyFolio = () => {
@@ -31,14 +33,17 @@ const requestedQuantities = (lineItems = []) => {
 };
 
 // El precio de WEB de cada producto activo: el mismo que muestra la tienda
-// (getProducts). Si hubiera dos renglones de WEB se cobra el mayor.
+// (getProducts). Si hubiera dos renglones de WEB se cobra el mayor. Grupo y
+// categoria dan el tamano del paquete (lib/envio.js).
 const webCatalog = async (parts) => {
   const rows = await consultar(
     `SELECT p.num_parte, max(p.descripcion) AS descripcion, max(d.precio) AS precio,
-            max(d.existencia) AS existencia
+            max(d.existencia) AS existencia, max(g.grupo) AS grupo, max(c.categoria) AS categoria
        FROM producto p
        JOIN detalle d USING (num_parte)
        JOIN sucursal s USING (idsucursal)
+       LEFT JOIN grupo g ON g.idgrupo = p.idgrupo
+       LEFT JOIN categoria c ON c.idcategoria = p.idcategoria
       WHERE p.status = 'A' AND s.sucursal = 'WEB' AND p.num_parte = ANY(?::text[])
       GROUP BY p.num_parte`,
     [parts]
@@ -97,6 +102,15 @@ export async function POST(request) {
     return NextResponse.json({ error: 'EMPTY_CART' }, { status: 400 });
   }
 
+  // Reglas de ztellarcar: solo CDMX y Estado de Mexico (el C.P. lo pide el carrito).
+  const cp = String(payload?.envio?.cp ?? '').trim();
+  if (!enviaA(cp)) {
+    return NextResponse.json(
+      { error: 'OUT_OF_ZONE', message: 'Por ahora enviamos solo a CDMX y Estado de México. Escríbenos por WhatsApp y te cotizamos el envío.' },
+      { status: 400 }
+    );
+  }
+
   let catalog;
   try {
     catalog = await webCatalog([...quantities.keys()]);
@@ -131,6 +145,44 @@ export async function POST(request) {
 
   const lineItems = [...quantities].map(([part, quantity]) => toLineItem(part, quantity, catalog.get(part), ofertas.get(part)));
 
+  // Compra minima y envio con los precios que se van a cobrar (con oferta).
+  const subtotal = lineItems.reduce((suma, item) => suma + item.price_data.unit_amount * item.quantity, 0) / 100;
+  if (subtotal < COMPRA_MINIMA) {
+    return NextResponse.json(
+      {
+        error: 'MIN_ORDER',
+        message: `La compra mínima en refacciones es de $${COMPRA_MINIMA} (el envío va aparte). Te faltan $${Math.ceil(COMPRA_MINIMA - subtotal)}.`,
+      },
+      { status: 400 }
+    );
+  }
+  const envio = cotizarEnvio(
+    [...quantities].map(([part, quantity]) => ({ clase: claseEnvio(catalog.get(part)), cantidad: quantity })),
+    subtotal
+  );
+
+  // Cupon de descuento (codigo de promocion de Stripe), como el de ztellarcar
+  // sin afiliados: se valida otra vez aqui y Stripe lo descuenta.
+  let promo = null;
+  if (payload?.cupon) {
+    try {
+      const encontrado = await buscarCupon(payload.cupon);
+      if (encontrado.error) {
+        return NextResponse.json({ error: 'INVALID_COUPON', message: encontrado.error }, { status: 400 });
+      }
+      if (subtotal < encontrado.cupon.minimo) {
+        return NextResponse.json(
+          { error: 'COUPON_MINIMUM', message: `El cupón ${encontrado.cupon.codigo} aplica en compras desde ${encontrado.cupon.minimo}.` },
+          { status: 400 }
+        );
+      }
+      promo = encontrado.promo;
+    } catch (error) {
+      console.error('Error validating coupon:', error);
+      return NextResponse.json({ error: 'COUPON_UNAVAILABLE', message: 'No pudimos revisar el cupón. Intenta de nuevo.' }, { status: 503 });
+    }
+  }
+
   const friendlyFolio = generateFriendlyFolio();
   const contact = payload?.contact || {};
   const orderContext = payload?.orderContext || {};
@@ -150,6 +202,19 @@ export async function POST(request) {
       phone_number_collection: { enabled: true },
       billing_address_collection: 'required',
       shipping_address_collection: { allowed_countries: ['MX'] },
+      // El envio va como opcion de envio y no como producto: el webhook arma la
+      // venta con los productos y su total (amount_total) ya lo incluye.
+      shipping_options: [{
+        shipping_rate_data: {
+          type: 'fixed_amount',
+          fixed_amount: { amount: Math.round(envio.costo * 100), currency: 'mxn' },
+          display_name: envio.costo > 0 ? 'Envío a domicilio' : 'Envío gratis',
+          delivery_estimate: {
+            minimum: { unit: 'business_day', value: 1 },
+            maximum: { unit: 'business_day', value: DIAS_ENTREGA },
+          },
+        },
+      }],
       success_url: `${origin}/section/shopping?lang=es&status=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/section/shopping?lang=es&status=cancelled`,
       metadata: {
@@ -167,9 +232,14 @@ export async function POST(request) {
           ? String(orderContext.paymentMethodId)
           : '3',
         orderNotes: orderContext.notes || '',
+        envioCp: cp,
+        envioClase: envio.clase,
+        envioCosto: String(envio.costo),
+        cupon: promo ? promo.code : '',
       },
       customer_email: cliente?.email || contact.email || undefined,
-      allow_promotion_codes: true,
+      // Con cupon ya aplicado va fijo; sin el, Stripe deja escribir uno al pagar.
+      ...(promo ? { discounts: [{ promotion_code: promo.id }] } : { allow_promotion_codes: true }),
     });
 
     return NextResponse.json({

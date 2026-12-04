@@ -75,6 +75,25 @@ export const prefetchBranchData = async (branchId) => {
     return promise;
 };
 
+/**
+ * La sucursal del usuario para Tickets y Cotizaciones: { id, label }, o null
+ * si la cuenta no tiene. `usuario` no trae el nombre: sale de getSucursal (la
+ * misma consulta, ya en cache, que usa el ticket).
+ */
+export const useUserBranch = (idsucursal) => {
+    const id = Number(idsucursal) > 0 ? Number(idsucursal) : null;
+    const [label, setLabel] = useState(() => (id ? branchCache.get(String(id))?.name || '' : ''));
+    useEffect(() => {
+        if (!id) return undefined;
+        let vigente = true;
+        prefetchBranchData(id)
+            .then((data) => { if (vigente) setLabel(data?.name || ''); })
+            .catch(() => {});
+        return () => { vigente = false; };
+    }, [id]);
+    return React.useMemo(() => (id ? { id, label } : null), [id, label]);
+};
+
 const ComponentToPrint = React.forwardRef(({
     items,
     subtotal,

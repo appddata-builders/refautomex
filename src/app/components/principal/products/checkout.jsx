@@ -3,19 +3,27 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { loadStripe } from '@stripe/stripe-js';
 import { MdShoppingCart } from 'react-icons/md';
 import {
-  FaTrashCan,
   FaCreditCard,
   FaCircleCheck,
   FaClipboardList,
   FaLock,
   FaPhone,
   FaTruckFast,
+  FaWhatsapp,
+  FaTag,
+  FaUser,
+  FaCheck,
 } from 'react-icons/fa6';
 import { obtenerIdToken } from '@/app/lib/cognito-manager';
+import { COMPRA_MINIMA, DIAS_ENTREGA, TARIFAS, claseEnvio, cotizarEnvio, enviaA, esCodigoPostal } from '@/app/lib/envio';
+import { enlaceWhatsappTienda } from '@/app/lib/soluciones';
+import { descuentoDe, limpiarCodigo } from '@/app/lib/cupones';
+import { useVehiculo } from '@/app/lib/use-vehiculo';
+import { etiquetaVehiculo } from '@/app/lib/vehiculos';
 import { useCart } from '@/app/lib/shopping-context';
 import { conOferta, useOfertas } from '@/app/lib/ofertas-tienda';
 import { buildApiUrl } from '@/app/lib/refautomex-api';
@@ -23,7 +31,8 @@ import { getStorageValue } from '@/app/lib/storage-values';
 import { resolveMainProductImage } from '@/app/lib/product-images';
 import { useTranslation } from '@/app/lib/text/text-provider';
 import OrderProgress from '@/app/components/principal/account/order-progress';
-import { OFERTA } from '@/app/components/principal/promotions/oferta-estilos';
+import QtyStepper from '@/app/components/principal/cart/qty-stepper';
+import { MAX_QTY } from '@/app/components/principal/products/product-card';
 
 let stripePromise;
 const getStripe = () => {
@@ -46,6 +55,17 @@ const currencyFormatter = new Intl.NumberFormat('es-MX', {
 const FOLIO_POLL_MS = 2500;
 const FOLIO_POLL_TRIES = 8;
 
+// El C.P. de entrega se recuerda en el navegador para la siguiente compra.
+const LLAVE_CP = 'refautomex.cp';
+const leerCp = () => {
+  try {
+    return window.localStorage.getItem(LLAVE_CP) || '';
+  } catch {
+    return '';
+  }
+};
+const pesos = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 });
+
 const normalizeCartItem = (item, fallbackName) => {
   const price = Number(item.precio ?? item.price ?? 0) || 0;
   const quantity = Number(item.quantity ?? item.qty ?? 1) || 1;
@@ -65,7 +85,7 @@ const normalizeCartItem = (item, fallbackName) => {
 export default function Checkout() {
   const { t } = useTranslation();
   const searchParams = useSearchParams();
-  const { items: cart, setCart, removeItem, totalUnits, clearCart } = useCart();
+  const { items: cart, setCart, removeItem, clearCart, updateCartItemQuantity } = useCart();
   const statusParam = searchParams.get('status');
   const successParam = searchParams.get('success');
   const redirectStatus = searchParams.get('redirect_status');
@@ -121,7 +141,26 @@ export default function Checkout() {
   // con el producto ya en el carrito.
   const { porParte, cargando: cargandoOfertas } = useOfertas();
   const [preciosWeb, setPreciosWeb] = useState(null);
+  // num_parte -> tamano de paquete (chico, mediano, voluminoso), de la misma consulta.
+  const [clasesWeb, setClasesWeb] = useState(() => new Map());
   const [preciosCambiados, setPreciosCambiados] = useState(0);
+  const [cp, setCp] = useState('');
+  const vehiculo = useVehiculo();
+  const [cupon, setCupon] = useState(null);
+  const [codigoCupon, setCodigoCupon] = useState('');
+  const [cuponAbierto, setCuponAbierto] = useState(false);
+  const [cuponError, setCuponError] = useState('');
+  const [aplicandoCupon, setAplicandoCupon] = useState(false);
+  useEffect(() => { setCp(leerCp()); }, []);
+  const cambiarCp = (valor) => {
+    const limpio = valor.replace(/\D/g, '').slice(0, 5);
+    setCp(limpio);
+    try {
+      window.localStorage.setItem(LLAVE_CP, limpio);
+    } catch {
+      // Sin almacenamiento solo no se recuerda.
+    }
+  };
 
   useEffect(() => {
     if (isSuccessStatus) return undefined;
@@ -131,6 +170,7 @@ export default function Checkout() {
       .then((payload) => {
         if (!payload) return;
         setPreciosWeb(new Map((payload?.[0] || []).map((product) => [product.num_parte, Number(product.precio)])));
+        setClasesWeb(new Map((payload?.[0] || []).map((product) => [product.num_parte, claseEnvio(product)])));
       })
       .catch(() => {
         // Sin precios nuevos se queda el del carrito; el cobro igual usa los de la base.
@@ -201,9 +241,57 @@ export default function Checkout() {
     (acc, product) => acc + product.normalizedPrice * product.normalizedQuantity,
     0
   );
-  const subtotalSinIva = subtotal > 0 ? subtotal / 1.16 : 0;
-  const ivaIncluido = subtotal - subtotalSinIva;
-  const total = subtotal;
+
+  // Envio y compra minima, como ztellarcar (lib/envio.js). El servidor los
+  // vuelve a calcular con la base antes de cobrar.
+  const envio = cotizarEnvio(
+    normalizedCart.map((item) => ({
+      clase: clasesWeb.get(item.num_parte) ?? claseEnvio(item),
+      cantidad: item.normalizedQuantity,
+    })),
+    subtotal
+  );
+  const cpCompleto = esCodigoPostal(cp);
+  const enZona = enviaA(cp);
+  const faltaMinimo = Math.max(0, COMPRA_MINIMA - subtotal);
+  const descuento = descuentoDe(cupon, subtotal);
+  const total = subtotal - descuento + (enZona ? envio.costo : 0);
+  const ahorroOfertas = normalizedCart.reduce(
+    (suma, item) => suma + (item.oferta ? Math.max(0, Number(item.precioRegular) - item.normalizedPrice) * item.normalizedQuantity : 0),
+    0
+  );
+
+  // El cupon se revisa con Stripe (/api/cupones) y el cobro lo vuelve a revisar.
+  const aplicarCupon = async () => {
+    const codigo = limpiarCodigo(codigoCupon);
+    if (!codigo || aplicandoCupon) return;
+    setAplicandoCupon(true);
+    try {
+      const respuesta = await fetch(`/api/cupones?codigo=${encodeURIComponent(codigo)}`, { cache: 'no-store' });
+      const datos = await respuesta.json().catch(() => ({}));
+      if (!respuesta.ok || !datos.cupon) {
+        setCuponError(datos.error || t('checkout.couponError'));
+        return;
+      }
+      setCupon(datos.cupon);
+      setCodigoCupon('');
+      setCuponError('');
+    } catch {
+      setCuponError(t('checkout.couponError'));
+    } finally {
+      setAplicandoCupon(false);
+    }
+  };
+  const puedePagar = normalizedCart.length > 0 && enZona && faltaMinimo === 0;
+  const notaEnvio = (() => {
+    const tarifa = TARIFAS[envio.clase];
+    if (envio.clase === 'voluminoso') return t('checkout.shipNoteBulky', { fee: pesos.format(tarifa.cuota), pieces: envio.piezas });
+    if (envio.costo === 0) return t('checkout.shipNoteFree');
+    return t(envio.clase === 'mediano' ? 'checkout.shipNoteMedium' : 'checkout.shipNoteSmall', {
+      fee: pesos.format(tarifa.cuota),
+      from: pesos.format(tarifa.gratisDesde),
+    });
+  })();
 
   const handleLookup = async (event) => {
     event.preventDefault();
@@ -235,7 +323,7 @@ export default function Checkout() {
   };
 
   const startCheckout = async () => {
-    if (!normalizedCart.length || isLoading) return;
+    if (!puedePagar || isLoading) return;
     setIsLoading(true);
     setError(null);
     try {
@@ -274,6 +362,8 @@ export default function Checkout() {
         },
         body: JSON.stringify({
           lineItems,
+          envio: { cp },
+          cupon: cupon?.codigo || '',
           contact: {
             name: userData?.nombre || '',
             email: userData?.email || '',
@@ -327,7 +417,7 @@ export default function Checkout() {
     <section className="relative isolate py-24 sm:py-32 bg-[rgb(var(--color-card))]">
       <div className="mx-auto max-w-7xl px-6 lg:px-8">
         <div className="text-center mb-10">
-          <h2 className="text-4xl font-bold tracking-tight linear-text-title">
+          <h2 className="text-4xl font-bold tracking-tight gradient-text-title py-1">
             <MdShoppingCart className="inline-block w-10 h-10 mr-2 text-[rgb(var(--color-galaxy))]" />
             {t('checkout.title')}
           </h2>
@@ -395,155 +485,248 @@ export default function Checkout() {
           </div>
         )}
 
-        {error && (
-          <div className="mb-6 rounded-2xl border border-red-400/60 bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
+        {/* Como ztellarcar: los pasos a la izquierda y el resumen del pedido,
+            oscuro y fijo, a la derecha. Nombre, telefono y direccion los pide
+            Stripe; aqui solo el C.P., que decide el envio. */}
+        {!isSuccessStatus && normalizedCart.length === 0 && (
+          <div className="mx-auto flex max-w-xl flex-col items-center px-6 py-16 text-center text-[rgb(var(--color-text))]">
+            <MdShoppingCart className="size-20 text-[rgb(var(--color-galaxy))]" aria-hidden="true" />
+            <h2 className="mt-8 text-3xl font-bold">{t('checkout.emptyTitle')}</h2>
+            <p className="mt-2 text-[rgb(var(--color-text))]/60">{t('checkout.emptyHint')}</p>
+            <Link href={`/section/products?lang=${lang}`} className="mt-8 rounded-full bg-[rgb(var(--color-galaxy))] px-6 py-3 font-bold">
+              {t('checkout.goShop')}
+            </Link>
           </div>
         )}
 
-        {preciosCambiados > 0 && (
-          <div role="status" className="mb-6 rounded-2xl border border-amber-400/60 bg-amber-400/15 px-4 py-3 text-sm text-[rgb(var(--color-text))]">
-            {t(preciosCambiados === 1 ? 'checkout.pricesUpdatedOne' : 'checkout.pricesUpdated', { count: preciosCambiados })}
-          </div>
-        )}
-
-        <motion.div
-          initial={{ opacity: 0, y: 40 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.6, ease: 'easeOut' }}
-          className="grid grid-cols-1 lg:grid-cols-3 gap-10 will-change-transform transform-gpu"
-        >
-          <div className="lg:col-span-2 space-y-6">
-            {normalizedCart.map((product) => (
-              <motion.div
-                key={product.num_parte || product.id}
-                whileHover={{ scale: 1.01 }}
-                className="flex flex-col sm:flex-row items-center sm:items-start bg-[rgb(var(--color-bg))] shadow shadow-[rgb(var(--color-galaxy))] rounded-2xl p-4 sm:p-6 transition-all duration-500 hover:shadow-[0_0_20px_rgba(20,184,166,0.25)] will-change-transform transform-gpu"
-              >
-                <motion.img
-                  src={product.normalizedImage}
-                  alt={product.normalizedName}
-                  className="w-32 h-32 sm:w-40 sm:h-40 rounded-xl object-contain mb-4 sm:mb-0 sm:mr-6"
-                  whileHover={{ scale: 1.05 }}
-                  transition={{ duration: 0.3 }}
-                />
-                <div className="flex flex-col flex-1 text-left">
-                  <h3 className="text-xl font-semibold text-[rgb(var(--color-text))] text-center sm:text-left">
-                    {product.normalizedName}
-                  </h3>
-                  <p className="mt-1 text-sm text-[rgb(var(--color-text))]/70 line-clamp-2 text-center sm:text-left">
-                    {product.normalizedDescription}
+        {!isSuccessStatus && normalizedCart.length > 0 && (
+          <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[minmax(0,1fr)_420px]">
+            <div className="flex flex-col border-t border-[rgb(var(--color-text))]/10 text-[rgb(var(--color-text))]">
+              <Paso n={1} titulo={t('checkout.stepContact')}>
+                {userData ? (
+                  <p className="flex items-center gap-2 text-sm text-[rgb(var(--color-text))]/65">
+                    <FaUser className="size-4" aria-hidden="true" />
+                    {t('checkout.contactAccount', { name: userData.nombre || userData.email || '' })}
                   </p>
-                  <div className="mt-4 flex justify-between items-center">
-                    {product.oferta ? (
-                      <span className="flex flex-col tabular-nums">
-                        <span className="text-xs text-[rgb(var(--color-text))]/60 line-through">
-                          {currencyFormatter.format(product.precioRegular)}
-                        </span>
-                        <span className={`inline-flex items-center gap-2 text-base font-bold ${OFERTA.precio}`}>
-                          {currencyFormatter.format(product.normalizedPrice)}
-                          <span className={`${OFERTA.banda} rounded-full px-2 text-[0.65rem] font-extrabold uppercase`}>
-                            {t('promotions.ribbon')}
+                ) : (
+                  <p className="text-sm text-[rgb(var(--color-text))]/65">
+                    {t('checkout.contactGuestBefore')}{' '}
+                    <Link href={`/section/account?load=log-in&lang=${lang}`} className="font-semibold text-[rgb(var(--color-text))] underline underline-offset-4">
+                      {t('checkout.contactSignIn')}
+                    </Link>{' '}
+                    {t('checkout.contactGuestAfter')}
+                  </p>
+                )}
+              </Paso>
+
+              <Paso n={2} titulo={t('checkout.stepDelivery')}>
+                <CampoFlotante
+                  etiqueta={t('checkout.zip')}
+                  value={cp}
+                  onChange={(event) => cambiarCp(event.target.value)}
+                  inputMode="numeric"
+                  autoComplete="postal-code"
+                  maxLength={5}
+                  className="sm:max-w-xs"
+                />
+                <p className="mt-3 text-sm text-[rgb(var(--color-text))]/60">{t('checkout.deliveryHint')}</p>
+                {cpCompleto && !enZona && (
+                  <div role="status" className="mt-4 rounded-2xl border border-amber-400/50 bg-amber-400/10 px-4 py-4 text-sm">
+                    <p className="font-semibold">{t('checkout.outOfZoneTitle')}</p>
+                    <p className="mt-1 text-[rgb(var(--color-text))]/70">{t('checkout.outOfZoneBody', { zip: cp })}</p>
+                    <a
+                      href={enlaceWhatsappTienda(t('checkout.outOfZoneWhatsapp', { zip: cp, items: normalizedCart.map((item) => `${item.normalizedQuantity} × ${item.num_parte}`).join(', ') }))}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-3 inline-flex items-center gap-2 font-semibold underline underline-offset-4"
+                    >
+                      <FaWhatsapp className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                      {t('checkout.quoteWhatsapp')}
+                    </a>
+                  </div>
+                )}
+              </Paso>
+
+              <Paso n={3} titulo={t('checkout.stepShipping')}>
+                <p className="mb-4 text-sm text-[rgb(var(--color-text))]/60">{t('checkout.shippingIntro', { days: DIAS_ENTREGA })}</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Opcion
+                    icono={FaTruckFast}
+                    titulo={t('checkout.shippingStandard', { days: DIAS_ENTREGA })}
+                    aparte={!enZona ? t('checkout.shippingPending') : envio.costo === 0 ? t('checkout.shippingFree') : pesos.format(envio.costo)}
+                  />
+                </div>
+                {envio.clase !== 'chico' && <p className="mt-3 text-sm text-[rgb(var(--color-text))]/60">{notaEnvio}</p>}
+              </Paso>
+
+              <Paso n={4} titulo={t('checkout.stepPayment')}>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Opcion icono={FaCreditCard} titulo={t('checkout.payCard')} aparte={t('checkout.payCardAside')} />
+                </div>
+                <p className="mt-4 flex items-center gap-2 text-sm text-[rgb(var(--color-text))]/55">
+                  <FaLock className="size-4 shrink-0" aria-hidden="true" />
+                  {t('checkout.payNote')}
+                </p>
+                <p className="mt-2 flex items-center gap-2 text-sm text-[rgb(var(--color-text))]/55">
+                  <FaPhone className="size-4 shrink-0" aria-hidden="true" />
+                  {t('checkout.contactInfo')}
+                </p>
+              </Paso>
+            </div>
+
+            {/* El resumen: nunca mas alto que la pantalla mientras esta fijo; solo la lista se desplaza. */}
+            <aside className="lg:sticky lg:top-28 lg:flex lg:max-h-[calc(100svh-8rem)] lg:flex-col">
+              <div className="rounded-3xl bg-[rgb(var(--color-text))] p-6 text-[rgb(var(--color-bg))] shadow-xl sm:p-8 lg:flex lg:min-h-0 lg:flex-col">
+                <h2 className="text-2xl font-bold">{t('checkout.summaryTitle')}</h2>
+                {vehiculo && <p className="mt-1 text-sm text-[rgb(var(--color-bg))]/55">{t('checkout.forVehicle', { vehicle: etiquetaVehiculo(vehiculo) })}</p>}
+
+                <ul className="mt-5 flex max-h-80 flex-col gap-3 overflow-y-auto pr-1 lg:max-h-none lg:min-h-16">
+                  <AnimatePresence initial={false}>
+                    {normalizedCart.map((product) => (
+                      <motion.li key={product.num_parte || product.id} layout exit={{ opacity: 0, height: 0 }} className="flex items-center gap-3">
+                        <img src={product.normalizedImage} alt="" className="size-14 shrink-0 rounded-xl bg-white object-contain p-1" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold" title={product.normalizedName}>{product.normalizedName}</p>
+                          <div className="mt-1 flex items-center justify-between gap-2">
+                            {/* En 0 se quita, como en ztellarcar. */}
+                            <QtyStepper
+                              tono="oscuro"
+                              min={0}
+                              max={MAX_QTY}
+                              value={product.normalizedQuantity}
+                              onChange={(n) => (n === 0 ? removeItem(product) : updateCartItemQuantity(product, n))}
+                            />
+                            <span className="flex flex-col items-end text-sm tabular-nums">
+                              {product.oferta && (
+                                <span className="text-[11px] text-[rgb(var(--color-bg))]/45 line-through">
+                                  {currencyFormatter.format(product.precioRegular * product.normalizedQuantity)}
+                                </span>
+                              )}
+                              {currencyFormatter.format(product.normalizedPrice * product.normalizedQuantity)}
+                            </span>
+                          </div>
+                        </div>
+                      </motion.li>
+                    ))}
+                  </AnimatePresence>
+                </ul>
+
+                {/* Cupon de descuento (codigo de promocion de Stripe). */}
+                <div className="mt-5 border-t border-[rgb(var(--color-bg))]/10 pt-5">
+                  {cupon ? (
+                    <div className="rounded-2xl border border-[rgb(var(--color-bg))]/20 px-4 py-3 text-sm">
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="flex min-w-0 items-start gap-2">
+                          <FaTag className="mt-0.5 size-4 shrink-0 text-[rgb(var(--color-galaxy))]" aria-hidden="true" />
+                          <span className="min-w-0">
+                            <span className="block">{t('checkout.couponApplied')} <strong className="whitespace-nowrap font-mono">{cupon.codigo}</strong></span>
+                            <span className="block text-xs text-[rgb(var(--color-bg))]/55">
+                              {cupon.tipo === 'porcentaje'
+                                ? t('checkout.couponPercent', { value: cupon.valor })
+                                : t('checkout.couponAmount', { value: pesos.format(cupon.valor) })}
+                            </span>
                           </span>
                         </span>
-                      </span>
-                    ) : (
-                      <span className="text-base text-[rgb(var(--color-success))] font-semibold tabular-nums">
-                        {currencyFormatter.format(product.normalizedPrice)}
-                      </span>
-                    )}
-                    <div className="flex items-center gap-3">
-                      <span className="text-sm text-[rgb(var(--color-text))]/70">{t('products.quantity')}:</span>
-                      <div className="w-16 text-center rounded-md shadow shadow-[rgb(var(--color-med))]/30 bg-transparent text-[rgb(var(--color-text))]">
-                        {product.normalizedQuantity}
+                        <button type="button" onClick={() => setCupon(null)} className="shrink-0 text-xs text-[rgb(var(--color-bg))]/70 underline underline-offset-4">
+                          {t('checkout.couponRemove')}
+                        </button>
                       </div>
+                      {descuento === 0 && subtotal < cupon.minimo && (
+                        <p className="mt-1.5 text-xs text-[rgb(var(--color-bg))]/55">{t('checkout.couponMin', { min: pesos.format(cupon.minimo) })}</p>
+                      )}
+                    </div>
+                  ) : !cuponAbierto ? (
+                    <button type="button" onClick={() => setCuponAbierto(true)} className="flex items-center gap-2 text-sm text-[rgb(var(--color-bg))]/70 transition-colors hover:text-[rgb(var(--color-bg))]">
+                      <FaTag className="size-4 text-[rgb(var(--color-galaxy))]" aria-hidden="true" />
+                      <span className="underline underline-offset-4">{t('checkout.couponAsk')}</span>
+                    </button>
+                  ) : (
+                    <div className="flex gap-2">
+                      <label className="sr-only" htmlFor="cupon">{t('checkout.couponLabel')}</label>
+                      <input
+                        id="cupon"
+                        autoFocus
+                        value={codigoCupon}
+                        onChange={(e) => { setCodigoCupon(e.target.value); setCuponError(''); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); aplicarCupon(); } }}
+                        placeholder={t('checkout.couponLabel')}
+                        className={`h-12 min-w-0 flex-1 rounded-full border bg-transparent px-4 font-mono text-sm uppercase outline-none placeholder:font-sans placeholder:normal-case placeholder:text-[rgb(var(--color-bg))]/35 focus:border-[rgb(var(--color-bg))] ${cuponError ? 'border-red-400' : 'border-[rgb(var(--color-bg))]/20'}`}
+                      />
                       <button
-                        onClick={() => removeItem(product)}
-                        className="text-red-400 hover:text-red-500 transition"
-                        aria-label={t('checkout.removeItem')}
+                        type="button"
+                        onClick={aplicarCupon}
+                        disabled={aplicandoCupon || !codigoCupon.trim()}
+                        className="h-12 rounded-full bg-[rgb(var(--color-bg))] px-5 text-sm font-semibold text-[rgb(var(--color-text))] transition hover:opacity-90 disabled:opacity-60"
                       >
-                        <FaTrashCan className="w-5 h-5" />
+                        {aplicandoCupon ? '…' : t('checkout.couponApply')}
                       </button>
                     </div>
-                  </div>
+                  )}
+                  {cuponError && <p className="mt-2 text-xs text-red-300">{cuponError}</p>}
                 </div>
-              </motion.div>
-            ))}
 
-            {normalizedCart.length === 0 && (
-              <p className="text-[rgb(var(--color-text))]/60 text-center py-10">
-                {t('products.emptyCart')}&nbsp;
-                <Link href="/section/products" className="text-[rgb(var(--color-refautomex))] font-semibold">
-                  {t('navbar.products')}
-                </Link>
-              </p>
-            )}
+                <dl className="mt-5 flex flex-col gap-2 text-sm">
+                  <Renglon etiqueta={t('checkout.subtotal')} valor={currencyFormatter.format(subtotal)} />
+                  {descuento > 0 && <Renglon etiqueta={t('checkout.discount')} valor={`-${currencyFormatter.format(descuento)}`} dorado />}
+                  <Renglon
+                    etiqueta={t('checkout.shipping')}
+                    valor={!cpCompleto ? t('checkout.shippingPending') : !enZona ? t('checkout.outOfZoneShort') : envio.costo === 0 ? t('checkout.shippingFree') : currencyFormatter.format(envio.costo)}
+                  />
+                  <div className="mt-3 flex items-baseline justify-between border-t border-[rgb(var(--color-bg))]/15 pt-4">
+                    <dt className="text-[rgb(var(--color-bg))]/60">{t('checkout.total')}</dt>
+                    <dd className="text-4xl font-extrabold tabular-nums">{currencyFormatter.format(total)}</dd>
+                  </div>
+                  <p className="text-right text-xs text-[rgb(var(--color-bg))]/45">
+                    {t('checkout.taxIncluded')}
+                    {ahorroOfertas > 0 && (
+                      <>
+                        {' · '}
+                        <span className="text-[rgb(var(--color-bg))]/75">{t('checkout.savingsOffers', { amount: currencyFormatter.format(ahorroOfertas) })}</span>
+                      </>
+                    )}
+                  </p>
+                </dl>
+
+                {preciosCambiados > 0 && (
+                  <p role="status" className="mt-5 rounded-2xl border border-amber-300/40 bg-amber-400/10 px-4 py-3 text-sm">
+                    {t(preciosCambiados === 1 ? 'checkout.pricesUpdatedOne' : 'checkout.pricesUpdated', { count: preciosCambiados })}
+                  </p>
+                )}
+                {error && (
+                  <p role="alert" className="mt-5 rounded-2xl border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-300">{error}</p>
+                )}
+                {faltaMinimo > 0 && (
+                  <p role="alert" className="mt-5 rounded-2xl border border-amber-300/40 bg-amber-400/10 px-4 py-3 text-sm">
+                    {t('checkout.minOrder', { min: pesos.format(COMPRA_MINIMA), left: pesos.format(faltaMinimo) })}{' '}
+                    <Link href={`/section/solutions?lang=${lang}`} className="font-semibold underline underline-offset-4">{t('cart.seeKits')}</Link>
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={!puedePagar || isLoading}
+                  onClick={startCheckout}
+                  className="mt-6 flex h-14 w-full items-center justify-center gap-2 rounded-full bg-[rgb(var(--color-galaxy))] text-base font-bold text-[rgb(var(--color-text))] shadow-lg transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"
+                >
+                  <FaCreditCard className="size-5" aria-hidden="true" />
+                  {!cpCompleto
+                    ? t('checkout.zipNeeded')
+                    : !enZona
+                      ? t('checkout.outOfZoneButton')
+                      : isLoading
+                        ? t('checkout.redirecting')
+                        : t('checkout.payButton', { total: currencyFormatter.format(total) })}
+                </button>
+              </div>
+            </aside>
           </div>
-
-          <motion.div
-            initial={{ opacity: 0, x: 40 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.7, ease: 'easeOut', delay: 0.2 }}
-            className="bg-[rgb(var(--color-bg))] shadow shadow-[rgb(var(--color-galaxy))] rounded-2xl p-8 will-change-transform transform-gpu"
-          >
-            <h3 className="text-2xl font-semibold text-[rgb(var(--color-text))] mb-6 text-center">
-              {t('checkout.summary')}
-            </h3>
-            <div className="space-y-3 text-[rgb(var(--color-text))]/80">
-              <div className="flex justify-between">
-                <span>{t('checkout.tax')}</span>
-                <span>{currencyFormatter.format(ivaIncluido)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>{t('checkout.subtotal')}</span>
-                <span>{currencyFormatter.format(subtotalSinIva)}</span>
-              </div>
-              <div className="border-t border-[rgb(var(--color-text))]/10 my-4"></div>
-              <div className="flex justify-between font-semibold text-[rgb(var(--color-text))]">
-                <span>{t('checkout.total')}</span>
-                <span className='text-[rgb(var(--color-success))]'>{currencyFormatter.format(total)}</span>
-              </div>
-              <div className="flex justify-between text-xs text-[rgb(var(--color-text))]/60">
-                <span>{t('checkout.distinctItems')}</span>
-                <span>{normalizedCart.length}</span>
-              </div>
-              <div className="flex justify-between text-xs text-[rgb(var(--color-text))]/60">
-                <span>{t('checkout.totalUnits')}</span>
-                <span>{totalUnits}</span>
-              </div>
-            </div>
-            <motion.button
-              whileHover={{ scale: 1.03 }}
-              whileTap={{ scale: 0.98 }}
-              disabled={!normalizedCart.length || isLoading}
-              onClick={startCheckout}
-              className="mt-8 w-full rounded-full bg-[rgb(var(--color-text-base))] text-[rgb(var(--color-text))] font-semibold py-3 px-5 flex items-center justify-center gap-2 hover:bg-[rgb(var(--color-refautomex))] hover:text-[rgb(var(--color-text-base))] transition will-change-transform transform-gpu disabled:opacity-40 disabled:cursor-not-allowed shadow shadow-[rgb(var(--color-galaxy))]"
-            >
-              <FaCreditCard className="w-5 h-5" />
-              {isLoading ? t('checkout.redirecting') : t('checkout.title')}
-            </motion.button>
-            {/* Como se vende: solo pago en linea, solo envio a domicilio, y el
-                personal surte y contacta al cliente si algo cambia. */}
-            <ul className="mt-6 space-y-3 text-sm text-[rgb(var(--color-text))]/70">
-              {[
-                [FaLock, 'checkout.payInfo'],
-                [FaTruckFast, 'checkout.shipInfo'],
-                [FaPhone, 'checkout.contactInfo'],
-              ].map(([Icon, key]) => (
-                <li key={key} className="flex items-start gap-3">
-                  <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[rgb(var(--color-galaxy))]" aria-hidden="true" />
-                  <span>{t(key)}</span>
-                </li>
-              ))}
-            </ul>
-          </motion.div>
-        </motion.div>
+        )}
 
         <div className="border border-slate-400/40 mt-12"></div>
 
         <div className="mt-16 max-w-7xl mx-auto">
           <div className="rounded-3xl bg-[rgb(var(--color-bg))] p-8 shadow shadow-[rgb(var(--color-galaxy))]">
-            <h3 className="text-2xl font-semibold linear-text-title text-center">
+            <h3 className="text-2xl font-semibold gradient-text-title text-center py-1">
               {t('checkout.lookupTitle')}
             </h3>
             <p className="mt-2 text-sm text-[rgb(var(--color-text))]/70">
@@ -624,5 +807,57 @@ export default function Checkout() {
         </div>
       </div>
     </section>
+  );
+}
+
+/** Un paso numerado del lado izquierdo, como en ztellarcar. */
+function Paso({ n, titulo, children }) {
+  return (
+    <section className="border-b border-[rgb(var(--color-text))]/10 py-8">
+      <h2 className="mb-6 flex items-center gap-3 text-xl font-bold">
+        <span className="grid size-8 place-items-center rounded-full bg-[rgb(var(--color-text))] font-mono text-xs text-[rgb(var(--color-bg))]">{n}</span>
+        {titulo}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+/** Campo con la etiqueta adentro, que sube al escribir. */
+function CampoFlotante({ etiqueta, className = '', ...resto }) {
+  return (
+    <label className={`relative block ${className}`}>
+      <input
+        {...resto}
+        placeholder=" "
+        className="peer h-14 w-full rounded-2xl border border-[rgb(var(--color-text))]/15 bg-[rgb(var(--color-bg))] px-4 pt-4 text-[15px] tabular-nums text-[rgb(var(--color-text))] outline-none transition focus:border-[rgb(var(--color-text))]"
+      />
+      <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sm text-[rgb(var(--color-text))]/50 transition-all peer-focus:top-3.5 peer-focus:text-[11px] peer-[:not(:placeholder-shown)]:top-3.5 peer-[:not(:placeholder-shown)]:text-[11px]">
+        {etiqueta}
+      </span>
+    </label>
+  );
+}
+
+/** Una opcion elegida (envio estandar, tarjeta): por ahora es la unica de cada paso. */
+function Opcion({ icono: Icono, titulo, aparte }) {
+  return (
+    <div className="relative flex items-center gap-3 rounded-2xl border border-[rgb(var(--color-text))] bg-[rgb(var(--color-text))] p-4 text-[rgb(var(--color-bg))]">
+      <Icono className="size-5 shrink-0 text-[rgb(var(--color-galaxy))]" aria-hidden="true" />
+      <span className="flex-1 text-sm font-semibold">{titulo}</span>
+      <span className="text-xs text-[rgb(var(--color-bg))]/70">{aparte}</span>
+      <span className="absolute -right-2 -top-2 grid size-6 place-items-center rounded-full bg-[rgb(var(--color-galaxy))] text-[rgb(var(--color-text))]">
+        <FaCheck className="size-3" aria-hidden="true" />
+      </span>
+    </div>
+  );
+}
+
+function Renglon({ etiqueta, valor, dorado }) {
+  return (
+    <div className="flex justify-between">
+      <dt className="text-[rgb(var(--color-bg))]/60">{etiqueta}</dt>
+      <dd className={`tabular-nums ${dorado ? 'text-[rgb(var(--color-galaxy))]' : ''}`}>{valor}</dd>
+    </div>
   );
 }

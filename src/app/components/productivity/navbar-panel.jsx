@@ -101,6 +101,7 @@ export default function NavbarPanel() {
         icon: MdSell,
         subNav: [
             { name: t('panel.nav.tickets'), href: '/productivity?load=tickets', modulo: 'tickets' },
+            { name: t('panel.nav.quotes'), href: '/productivity?load=quotes', modulo: 'quotes' },
             { name: t('panel.nav.devolution'), href: '/productivity?load=devolution', modulo: 'devolution' },
             { name: t('panel.nav.history'), href: '/productivity?load=history', modulo: 'history' },
         ],

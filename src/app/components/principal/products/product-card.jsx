@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { CgMoreO } from 'react-icons/cg';
-import { MdDelete } from 'react-icons/md';
-import { FaCircleMinus, FaCirclePlus } from 'react-icons/fa6';
+import { FaCheck, FaPlus } from 'react-icons/fa6';
+import { avisarAgregado, carritoUi } from '@/app/lib/carrito-ui';
 import Countdown from '@/app/components/principal/promotions/countdown';
 import OfferRibbon from '@/app/components/principal/promotions/offer-ribbon';
 import { OFERTA } from '@/app/components/principal/promotions/oferta-estilos';
@@ -26,11 +26,6 @@ export const displayGrupo = (grupo, emptyLabel = '') => {
     return g.charAt(0).toUpperCase() + g.slice(1);
 };
 
-const coerceQuantity = (value) => {
-    const num = Number(value);
-    if (Number.isNaN(num)) return MIN_QTY;
-    return Math.min(Math.max(num, MIN_QTY), MAX_QTY);
-};
 
 // La entrada escalonada del catalogo (la orquesta la cuadricula de
 // card-products con gridVariants).
@@ -67,7 +62,8 @@ export const useEsMovil = () => {
 /**
  * La tarjeta de producto de la tienda: la de Productos, y la misma en el
  * inicio (promociones y Lo mas vendido) y en Promociones. Grupo, detalle (los
- * tres puntos), foto, precio, cantidad y Agregar / Quitar del carrito. Si el
+ * tres puntos), foto, precio y el boton de agregar de ztellarcar: cada toque
+ * suma una pieza; la cantidad se ajusta en el carrito (CartDrawer). Si el
  * producto esta en una promocion vigente (conOferta), lleva la banda OFERTA,
  * el "-15 %", el precio de antes tachado, cuanto se ahorra y el conteo.
  *
@@ -79,40 +75,16 @@ export const useEsMovil = () => {
  */
 export default function ProductCard({ product, onOpenDetails, desfase = 0, animado = true, index = 0, className = '' }) {
     const { t } = useTranslation();
-    const { cart, addToCart, removeFromCart } = useCart();
-    const [cantidad, setCantidad] = useState(MIN_QTY);
+    const { cart } = useCart();
 
     const enCarrito = cart.find((item) => item.num_parte === product.num_parte);
     const inCart = Boolean(enCarrito);
-    const valor = inCart ? (enCarrito.quantity || MIN_QTY) : cantidad;
     const img = resolveProductImage(product.rutasParsed?.[0] ?? product.rutas?.[0]);
     const groupLabel = displayGrupo(product.grupo, t('products.noGroup'));
 
     const Card = animado ? motion.div : 'div';
     const ImageWrapper = animado ? motion.div : 'div';
     const ProductImage = animado ? motion.img : 'img';
-    const ActionButton = animado ? motion.button : 'button';
-    const tap = animado ? { whileTap: { scale: 0.95 }, whileHover: { scale: 1.05 } } : {};
-
-    const cambiar = (valorNuevo) => {
-        if (valorNuevo === '') {
-            setCantidad('');
-            return;
-        }
-        const num = Number(valorNuevo);
-        if (!Number.isNaN(num) && num >= MIN_QTY && num <= MAX_QTY) setCantidad(num);
-    };
-
-    const agregar = () => {
-        const qty = coerceQuantity(cantidad);
-        addToCart(product, qty);
-        setCantidad(qty);
-    };
-
-    const quitar = () => {
-        removeFromCart(product);
-        setCantidad(MIN_QTY);
-    };
 
     return (
         <Card
@@ -177,64 +149,67 @@ export default function ProductCard({ product, onOpenDetails, desfase = 0, anima
                         </span>
                     </div>
                 )}
-                <div className="mt-6 grid grid-cols-2 items-center gap-2 border-t border-[rgb(var(--color-text))]/10 pt-4">
-                    <div className={`col-span-1 flex ${inCart ? 'items-start justify-start' : 'items-center justify-center'} gap-2`}>
+                {/* Como ztellarcar: aqui solo se agrega (de una en una); la
+                    cantidad se ajusta en el carrito. */}
+                <div className="mt-6 flex items-center justify-between gap-2 border-t border-[rgb(var(--color-text))]/10 pt-4">
+                    {inCart ? (
                         <button
                             type="button"
-                            onClick={() => setCantidad((actual) => Math.max(MIN_QTY, coerceQuantity(actual) - 1))}
-                            className={`${inCart ? 'cursor-not-allowed opacity-0 pointer-events-none' : 'cursor-pointer'} flex items-center justify-center h-6 w-6 rounded-full shadow shadow-[rgb(var(--color-galaxy))] text-[rgb(var(--color-text))] hover:bg-[rgb(var(--color-bg))]/60 transition`}
-                            disabled={inCart}
-                            aria-label={t('products.decrease')}
+                            onClick={carritoUi.abrir}
+                            className="truncate rounded-full bg-[rgb(var(--color-galaxy))]/20 px-3 py-1.5 text-xs font-semibold text-[rgb(var(--color-text))] hover:bg-[rgb(var(--color-galaxy))]/35"
                         >
-                            <FaCircleMinus />
+                            {t('cart.inCart', { count: enCarrito.quantity || MIN_QTY })}
                         </button>
-                        <input
-                            type="number"
-                            min={MIN_QTY}
-                            max={MAX_QTY}
-                            value={valor}
-                            disabled={inCart}
-                            onChange={(e) => cambiar(e.target.value)}
-                            onBlur={(e) => setCantidad(coerceQuantity(e.target.value))}
-                            aria-label={t('products.quantity')}
-                            className="w-14 text-center rounded-md shadow shadow-[rgb(var(--color-galaxy))] bg-transparent text-[rgb(var(--color-text))] focus:outline-none focus:ring-1 focus:ring-[rgb(var(--color-galaxy))]"
-                            placeholder={`${MIN_QTY}`}
-                        />
-                        <button
-                            type="button"
-                            onClick={() => setCantidad((actual) => Math.min(MAX_QTY, coerceQuantity(actual) + 1))}
-                            className={`${inCart ? 'cursor-not-allowed opacity-0 pointer-events-none' : 'cursor-pointer'} flex items-center justify-center h-6 w-6 rounded-full shadow shadow-[rgb(var(--color-galaxy))] text-[rgb(var(--color-text))] hover:bg-[rgb(var(--color-bg))]/60 transition`}
-                            disabled={inCart}
-                            aria-label={t('products.increase')}
-                        >
-                            <FaCirclePlus />
-                        </button>
-                    </div>
-
-                    <div className="col-span-1 flex justify-end">
-                        {inCart ? (
-                            <ActionButton
-                                {...tap}
-                                type="button"
-                                onClick={quitar}
-                                className="flex items-center gap-2 rounded-full bg-red-500/90 px-4 py-2 text-sm font-semibold text-white hover:bg-red-600 transition-all"
-                            >
-                                <MdDelete className="text-base" />
-                                {t('products.remove')}
-                            </ActionButton>
-                        ) : (
-                            <ActionButton
-                                {...tap}
-                                type="button"
-                                onClick={agregar}
-                                className="rounded-full cursor-pointer bg-[rgb(var(--color-text))] px-4 py-2 text-sm font-semibold text-[rgb(var(--color-card))] transition-all"
-                            >
-                                {t('products.add')}
-                            </ActionButton>
-                        )}
-                    </div>
+                    ) : (
+                        <span className="truncate font-mono text-xs text-[rgb(var(--color-text))]/50">{product.num_parte}</span>
+                    )}
+                    <BotonAgregar product={product} />
                 </div>
             </div>
         </Card>
+    );
+}
+
+/**
+ * El boton de agregar de ztellarcar: cada toque suma una pieza al carrito,
+ * cambia a palomita un momento y la pieza vuela al icono del carrito.
+ */
+function BotonAgregar({ product }) {
+    const { t } = useTranslation();
+    const { addToCart } = useCart();
+    const boton = useRef(null);
+    const [listo, setListo] = useState(false);
+    const reloj = useRef(0);
+    useEffect(() => () => window.clearTimeout(reloj.current), []);
+
+    return (
+        <button
+            ref={boton}
+            type="button"
+            onClick={() => {
+                addToCart(product, 1);
+                avisarAgregado(product, 1, boton.current);
+                setListo(true);
+                window.clearTimeout(reloj.current);
+                reloj.current = window.setTimeout(() => setListo(false), 1400);
+            }}
+            aria-label={t('cart.addAria', { name: product.descripcion })}
+            title={t('products.add')}
+            className={`relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border transition-colors duration-300 ${listo
+                ? 'border-[rgb(var(--color-galaxy))] bg-[rgb(var(--color-galaxy))] text-[rgb(var(--color-text))]'
+                : 'border-[rgb(var(--color-text))] bg-[rgb(var(--color-text))] text-[rgb(var(--color-bg))] hover:bg-[rgb(var(--color-bg))] hover:text-[rgb(var(--color-text))]'}`}
+        >
+            <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                    key={listo ? 'ok' : 'mas'}
+                    initial={{ y: 14, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    exit={{ y: -14, opacity: 0 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 30 }}
+                >
+                    {listo ? <FaCheck className="size-4" /> : <FaPlus className="size-4" />}
+                </motion.span>
+            </AnimatePresence>
+        </button>
     );
 }

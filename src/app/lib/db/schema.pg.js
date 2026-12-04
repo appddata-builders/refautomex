@@ -152,6 +152,43 @@ export const concepto = pgTable('concepto', {
   index('concepto_num_parte_idx').on(t.num_parte),
 ]);
 
+// Ventas > Cotizaciones. La crea lib/cotizaciones-db.js al guardar la primera
+// (el despliegue no corre db:pg:push): las dos definiciones van iguales, con
+// los CHECK de `estado`, `cantidad` y `precio` que alla se escriben a mano.
+// El folio (COT-00012) sale del id; `idventa` es el ticket que la vendio.
+export const cotizacion = pgTable('cotizacion', {
+  idcotizacion: integer().primaryKey().generatedByDefaultAsIdentity(),
+  idsucursal: integer().notNull().references(() => sucursal.idsucursal),
+  idusuario: integer().references(() => usuario.idusuario, { onDelete: 'set null' }),
+  cliente: varchar({ length: 120 }).notNull(),
+  telefono: varchar({ length: 20 }),
+  email: varchar({ length: 120 }),
+  vehiculo: varchar({ length: 120 }),
+  vin: varchar({ length: 17 }),
+  notas: varchar({ length: 500 }),
+  vigencia: date({ mode: 'string' }).notNull(),
+  total: numeric({ precision: 12, scale: 2 }).notNull(),
+  estado: varchar({ length: 12 }).default('abierta').notNull(),
+  idventa: integer().references(() => venta.idVenta, { onDelete: 'set null' }),
+  creado: timestamp({ precision: 3, withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+  actualizado: timestamp({ precision: 3, withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, (t) => [
+  index('cotizacion_sucursal_creado_idx').on(t.idsucursal, t.creado),
+]);
+
+// Un renglon: un producto (num_parte) o un concepto libre (num_parte nulo).
+// Sin llave a `producto`: es historia.
+export const cotizacion_concepto = pgTable('cotizacion_concepto', {
+  idcotizacion: integer().notNull().references(() => cotizacion.idcotizacion, { onDelete: 'cascade' }),
+  posicion: integer().notNull(),
+  num_parte: varchar({ length: 100 }),
+  descripcion: varchar({ length: 150 }).notNull(),
+  cantidad: integer().notNull(),
+  precio: numeric({ precision: 12, scale: 2 }).notNull(),
+}, (t) => [
+  primaryKey({ name: 'cotizacion_concepto_pk', columns: [t.idcotizacion, t.posicion] }),
+]);
+
 export const detalle = pgTable('detalle', {
   iddetalle: integer().primaryKey().generatedByDefaultAsIdentity(),
   existencia: integer().notNull(),

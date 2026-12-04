@@ -5,8 +5,24 @@ import { createPortal } from 'react-dom';
 import { motion } from 'framer-motion';
 import { MdOutlineViewInAr } from 'react-icons/md';
 import ProductOverview from '@/app/components/principal/products/product-overview';
+import { FaTruckFast } from 'react-icons/fa6';
 import { parseProductRoutes } from '@/app/lib/product-images';
+import { TARIFAS, claseEnvio, cotizarEnvio } from '@/app/lib/envio';
 import { useTranslation } from '@/app/lib/text/text-provider';
+
+const pesos = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN', maximumFractionDigits: 0 });
+
+// "Envío gratis" · "Envío: $149, gratis desde $999" · "Pieza voluminosa: $649 por pieza" (como ztellarcar).
+const textoEnvio = (producto, t) => {
+    const clase = claseEnvio(producto);
+    const tarifa = TARIFAS[clase];
+    if (cotizarEnvio([{ clase, cantidad: 1 }], Number(producto.precio) || 0).costo === 0) return t('products.shipFree');
+    if (tarifa.porPieza) return t('products.shipBulky', { fee: pesos.format(tarifa.cuota) });
+    return t(clase === 'mediano' ? 'products.shipMedium' : 'products.shipSmall', {
+        fee: pesos.format(tarifa.cuota),
+        from: pesos.format(tarifa.gratisDesde),
+    });
+};
 
 /**
  * El detalle de un producto (los tres puntos de ProductCard): fotos, precio y
@@ -56,6 +72,10 @@ export default function ProductDetailsModal({ product, onClose }) {
                         <h3 className="mt-1 text-lg font-semibold line-clamp-2">
                             {prodOverview.descripcion}
                         </h3>
+                        <p className="mt-1 flex items-center gap-1.5 text-xs text-[rgb(var(--color-text))]/60">
+                            <FaTruckFast className="h-3.5 w-3.5" aria-hidden="true" />
+                            {textoEnvio(prodOverview, t)}
+                        </p>
                     </div>
                     <button
                         type="button"

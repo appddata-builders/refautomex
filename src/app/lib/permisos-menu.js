@@ -52,6 +52,9 @@ export const admiteLectura = (modulo, perfil) => Boolean(modulo.lectura) && perf
 // Empleado lo mismo, pero en solo lectura donde se puede.
 export const MODULOS = [
   { clave: 'tickets', seccion: 'sales', admin: 'total', supervisor: 'total', empleado: 'total' },
+  // Cotiza con los precios de su sucursal y las vende desde Tickets; cada
+  // quien ve las de su sucursal (/api/cotizaciones lo vuelve a revisar).
+  { clave: 'quotes', seccion: 'sales', admin: 'total', supervisor: 'total', empleado: 'total' },
   { clave: 'devolution', seccion: 'sales', admin: 'total', supervisor: 'no', empleado: 'no' },
   { clave: 'history', seccion: 'sales', admin: 'total', supervisor: 'no', empleado: 'no' },
   { clave: 'inventories', seccion: 'stock', admin: 'total', supervisor: 'no', empleado: 'no' },
