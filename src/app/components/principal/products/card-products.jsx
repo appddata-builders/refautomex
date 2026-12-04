@@ -1,6 +1,6 @@
 'use client';
 
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -21,11 +21,10 @@ import VehicleGarage from '@/app/components/principal/vehicle-garage';
 import PopPortal from '@/app/lib/pop-portal';
 import { carritoUi } from '@/app/lib/carrito-ui';
 import { conOferta, useOfertas } from '@/app/lib/ofertas-tienda';
-import { buildApiUrl } from '@/app/lib/refautomex-api';
 import { parseProductRoutes } from '@/app/lib/product-images';
 import { useCart } from '@/app/lib/shopping-context';
 import { escucharVehiculo, useVehiculo } from '@/app/lib/use-vehiculo';
-import { etiquetaCorta, etiquetaVehiculo, quedaEn, vehiculoAParametro, vehiculoDeParametro } from '@/app/lib/vehiculos';
+import { etiquetaCorta, etiquetaVehiculo, vehiculoAParametro, vehiculoDeParametro } from '@/app/lib/vehiculos';
 import { useTranslation } from '@/app/lib/text/text-provider';
 
 /**
@@ -35,10 +34,11 @@ import { useTranslation } from '@/app/lib/text/text-provider';
  * hay) e interruptores, y paginas de POR_PAGINA. En el celular los filtros
  * salen en una hoja desde abajo.
  *
- * A diferencia de ztellarcar todo se filtra en el navegador: getProducts trae
- * el catalogo de WEB completo y el cambio es inmediato. Los filtros viven en
- * la URL (q, cat, sub, oferta, foto, orden, pagina, vehiculo) para compartir
- * el enlace; ?grupo= de los enlaces viejos del inicio sigue sirviendo.
+ * Con la lista de DAPESA son mas de 140 mil productos: cada cambio de filtro
+ * pide una pagina a /api/catalogo (lib/catalogo-web-db.js), que tambien cuenta
+ * las casillas. Los filtros viven en la URL (q, cat, sub, oferta, foto, orden,
+ * pagina, vehiculo) para compartir el enlace; ?grupo= de los enlaces viejos
+ * del inicio sigue sirviendo.
  */
 
 const POR_PAGINA = 24;
@@ -49,12 +49,9 @@ const TIPOS_A_LA_VISTA = 10;
 // los grupos propios de refautomex.
 const ORDEN_DEPARTAMENTOS = [
   'suspensión', 'dirección', 'mazas y baleros', 'frenos', 'clutch', 'motor', 'filtros', 'enfriamiento',
-  'iluminación', 'carrocería', 'direction', 'collision', 'electrical', 'brakes', 'accessories',
+  'iluminación', 'carrocería', 'eléctrico', 'transmisión', 'accesorios', 'industrial',
 ];
 
-const plano = (texto) => String(texto ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-const departamentoDe = (producto) => normalizeGrupo(producto.grupo) || 'otros';
-const tieneFoto = (producto) => (producto.rutasParsed?.length ?? 0) > 0;
 const lista = (valor) => String(valor ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 30);
 
 const FILTROS_VACIOS = { q: '', deps: [], tipos: [], oferta: false, foto: false, orden: 'relevancia', pagina: 1 };
@@ -95,22 +92,10 @@ const escribirUrl = (f, vehiculo) => {
   window.history.replaceState(null, '', `${window.location.pathname}${texto ? `?${texto}` : ''}`);
 };
 
-// Relevancia: con la busqueda, lo que empieza con lo buscado; luego con foto y
-// en oferta primero, y por nombre.
-const comparador = (orden, palabras) => {
-  if (orden === 'precio-asc') return (a, b) => a.precio - b.precio;
-  if (orden === 'precio-desc') return (a, b) => b.precio - a.precio;
-  if (orden === 'nombre') return (a, b) => a.descripcion.localeCompare(b.descripcion, 'es', { numeric: true });
-  const primera = palabras[0];
-  const puntos = (p) => (primera && (plano(p.num_parte).startsWith(primera) || plano(p.descripcion).startsWith(primera)) ? 4 : 0)
-    + (tieneFoto(p) ? 2 : 0) + (p.oferta ? 1 : 0);
-  return (a, b) => puntos(b) - puntos(a) || a.descripcion.localeCompare(b.descripcion, 'es', { numeric: true });
-};
-
 export default function CardProducts() {
   const { t, i18n } = useTranslation();
   const lang = i18n?.language || 'es';
-  const [products, setProducts] = useState([]);
+  const [respuesta, setRespuesta] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [refreshIndex, setRefreshIndex] = useState(0);
@@ -126,56 +111,69 @@ export default function CardProducts() {
   // Una marca justo antes de la barra: cuando sale por arriba, la barra ya esta pegada.
   const marca = useRef(null);
   const [pegada, setPegada] = useState(false);
-  const busqueda = useDeferredValue(filtros.q);
+  // La busqueda va al servidor: se espera a que deje de escribir.
+  const [busqueda, setBusqueda] = useState('');
+  useEffect(() => {
+    const espera = setTimeout(() => setBusqueda(filtros.q.trim()), 300);
+    return () => clearTimeout(espera);
+  }, [filtros.q]);
 
   // Lo que esta en una promocion vigente se pinta y se agrega con su precio
   // de oferta (el mismo que cobra create-checkout-session).
   const { porParte, desfase } = useOfertas();
-  const catalog = useMemo(() => products.map((product) => conOferta(product, porParte)), [products, porParte]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let isMounted = true;
-    const fetchProducts = async () => {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const response = await fetch(buildApiUrl('/getProducts'), {
-          signal: controller.signal,
-          cache: 'no-store',
-          headers: { Accept: 'application/json, text/plain, */*' },
-        });
-        if (!response.ok) throw new Error(`Error ${response.status}: ${response.statusText}`);
-        const payload = await response.json();
-        if (!isMounted) return;
-        // `rutas` llega como array desde Postgres (json_agg) y como string
-        // JSON desde el MySQL original: parseProductRoutes acepta las dos.
-        setProducts((payload?.[0] ?? []).map((p) => ({ ...p, precio: Number(p.precio), rutasParsed: parseProductRoutes(p.rutas) })));
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        console.error('Error fetching products:', err);
-        if (isMounted) setError(err);
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    };
-    fetchProducts();
-    return () => {
-      isMounted = false;
-      controller.abort();
-    };
-  }, [refreshIndex]);
 
   // Los filtros salen de la URL al abrir y se escriben en ella al cambiar.
   useEffect(() => {
     const leido = leerUrl();
     setFiltros(leido.filtros);
+    setBusqueda(leido.filtros.q.trim());
     setVehiculo(leido.vehiculo);
     setListo(true);
   }, []);
   useEffect(() => {
     if (listo) escribirUrl(filtros, vehiculo);
   }, [filtros, vehiculo, listo]);
+
+  // Una pagina del catalogo con sus casillas (/api/catalogo). Mientras llega
+  // la siguiente se queda la anterior, atenuada.
+  const consulta = useMemo(() => {
+    const p = new URLSearchParams();
+    if (busqueda) p.set('q', busqueda);
+    if (filtros.deps.length) p.set('cat', filtros.deps.join(','));
+    if (filtros.tipos.length) p.set('sub', filtros.tipos.join(','));
+    if (filtros.oferta) p.set('oferta', '1');
+    if (filtros.foto) p.set('foto', '1');
+    if (filtros.orden !== 'relevancia') p.set('orden', filtros.orden);
+    if (filtros.pagina > 1) p.set('pagina', String(filtros.pagina));
+    if (vehiculo) p.set('vehiculo', vehiculoAParametro(vehiculo));
+    return p.toString();
+  }, [busqueda, filtros.deps, filtros.tipos, filtros.oferta, filtros.foto, filtros.orden, filtros.pagina, vehiculo]);
+
+  useEffect(() => {
+    if (!listo) return undefined;
+    const controller = new AbortController();
+    setIsLoading(true);
+    setError(null);
+    fetch(`/api/catalogo?${consulta}`, { signal: controller.signal, headers: { Accept: 'application/json' } })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Error ${response.status}: ${response.statusText}`);
+        const datos = await response.json();
+        setRespuesta({
+          ...datos,
+          // `rutas` llega como array desde Postgres (json_agg) y como string
+          // JSON desde el MySQL original: parseProductRoutes acepta las dos.
+          productos: (datos.productos ?? []).map((p) => ({ ...p, precio: Number(p.precio), rutasParsed: parseProductRoutes(p.rutas) })),
+        });
+        setIsLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        console.error('Error fetching products:', err);
+        setError(err);
+        setIsLoading(false);
+      });
+    return () => controller.abort();
+  }, [consulta, listo, refreshIndex]);
 
   useEffect(() => {
     const nodo = marca.current;
@@ -187,7 +185,7 @@ export default function CardProducts() {
     );
     observador.observe(nodo);
     return () => observador.disconnect();
-  }, [isLoading, error]);
+  }, [respuesta === null, error]);
 
   // El boton "Vehiculo" del menu cambia el auto con la pagina ya abierta.
   useEffect(() => escucharVehiculo((nuevo) => {
@@ -202,57 +200,29 @@ export default function CardProducts() {
     setFiltros((f) => ({ ...f, pagina: 1 }));
   };
 
-  const palabras = useMemo(() => plano(busqueda).split(/\s+/).filter(Boolean), [busqueda]);
-
-  // Lo que dejan pasar busqueda, auto e interruptores; sobre eso se cuentan
-  // las casillas. Departamento y tipo se aplican despues.
-  const base = useMemo(() => catalog.filter((p) => {
-    if (filtros.oferta && !p.oferta) return false;
-    if (filtros.foto && !tieneFoto(p)) return false;
-    if (vehiculo && !quedaEn(p, vehiculo)) return false;
-    if (palabras.length) {
-      const texto = plano(`${p.descripcion} ${p.num_parte} ${p.categoria ?? ''}`);
-      if (!palabras.every((w) => texto.includes(w))) return false;
-    }
-    return true;
-  }), [catalog, filtros.oferta, filtros.foto, vehiculo, palabras]);
-
+  // Las casillas cuentan en el servidor: departamentos con busqueda, auto e
+  // interruptores; tipos, ademas, con los departamentos elegidos.
   const departamentos = useMemo(() => {
-    const cuenta = new Map();
-    base.forEach((p) => {
-      const clave = departamentoDe(p);
-      if (!cuenta.has(clave)) cuenta.set(clave, { valor: clave, etiqueta: clave === 'otros' ? t('catalog.others') : displayGrupo(p.grupo), cuantos: 0 });
-      cuenta.get(clave).cuantos += 1;
-    });
+    const cuenta = new Map((respuesta?.departamentos ?? []).map((d) => [d.valor, {
+      valor: d.valor,
+      etiqueta: d.valor === 'otros' ? t('catalog.others') : displayGrupo(d.grupo ?? d.valor),
+      cuantos: d.n,
+    }]));
     filtros.deps.forEach((d) => { if (!cuenta.has(d)) cuenta.set(d, { valor: d, etiqueta: displayGrupo(d), cuantos: 0 }); });
     const lugar = (v) => (ORDEN_DEPARTAMENTOS.indexOf(v) === -1 ? 99 : ORDEN_DEPARTAMENTOS.indexOf(v));
     return [...cuenta.values()].sort((a, b) => lugar(a.valor) - lugar(b.valor) || b.cuantos - a.cuantos);
-  }, [base, filtros.deps, t]);
-
-  const enDepartamentos = useMemo(
-    () => (filtros.deps.length ? base.filter((p) => filtros.deps.includes(departamentoDe(p))) : base),
-    [base, filtros.deps]
-  );
+  }, [respuesta, filtros.deps, t]);
 
   const tipos = useMemo(() => {
-    const cuenta = new Map();
-    enDepartamentos.forEach((p) => {
-      if (!p.categoria) return;
-      cuenta.set(p.categoria, (cuenta.get(p.categoria) || 0) + 1);
-    });
-    filtros.tipos.forEach((s) => { if (!cuenta.has(s)) cuenta.set(s, 0); });
-    return [...cuenta].map(([valor, cuantos]) => ({ valor, etiqueta: valor, cuantos }))
-      .sort((a, b) => b.cuantos - a.cuantos || a.etiqueta.localeCompare(b.etiqueta, 'es'));
-  }, [enDepartamentos, filtros.tipos]);
+    const cuenta = new Map((respuesta?.tipos ?? []).map((tp) => [tp.valor, { valor: tp.valor, etiqueta: tp.valor, cuantos: tp.n }]));
+    filtros.tipos.forEach((s) => { if (!cuenta.has(s)) cuenta.set(s, { valor: s, etiqueta: s, cuantos: 0 }); });
+    return [...cuenta.values()].sort((a, b) => b.cuantos - a.cuantos || a.etiqueta.localeCompare(b.etiqueta, 'es'));
+  }, [respuesta, filtros.tipos]);
 
-  const resultado = useMemo(() => {
-    const filtrados = filtros.tipos.length ? enDepartamentos.filter((p) => filtros.tipos.includes(p.categoria)) : enDepartamentos;
-    return [...filtrados].sort(comparador(filtros.orden, palabras));
-  }, [enDepartamentos, filtros.tipos, filtros.orden, palabras]);
-
-  const paginas = Math.max(1, Math.ceil(resultado.length / POR_PAGINA));
+  const total = respuesta?.total ?? 0;
+  const paginas = respuesta?.paginas ?? 1;
   const pagina = Math.min(filtros.pagina, paginas);
-  const visibles = resultado.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  const visibles = useMemo(() => (respuesta?.productos ?? []).map((product) => conOferta(product, porParte)), [respuesta, porParte]);
 
   const irAPagina = (n) => {
     setFiltros((f) => ({ ...f, pagina: n }));
@@ -272,10 +242,10 @@ export default function CardProducts() {
     setFiltros(FILTROS_VACIOS);
     setVehiculo(null);
   };
-  const conteo = t(resultado.length === 1 ? 'catalog.resultsOne' : 'catalog.resultsMany', { count: resultado.length.toLocaleString('es-MX') });
+  const conteo = t(total === 1 ? 'catalog.resultsOne' : 'catalog.resultsMany', { count: total.toLocaleString('es-MX') });
 
-  if (isLoading) return <Spinner />;
-  if (error) {
+  if (!respuesta && isLoading) return <Spinner />;
+  if (error && !respuesta) {
     return (
       <div className="space-y-4 px-6 py-20 text-center text-[rgb(var(--color-text))]">
         <p className="text-lg font-semibold">{t('common.errorProducts')}</p>
@@ -427,11 +397,12 @@ export default function CardProducts() {
               </div>
             ) : (
               <motion.ul
-                key={`${pagina}-${resultado.length}`}
+                key={`${pagina}-${total}`}
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.3 }}
-                className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3"
+                className={`grid grid-cols-1 gap-5 transition-opacity sm:grid-cols-2 xl:grid-cols-3 ${isLoading ? 'opacity-60' : ''}`}
+                aria-busy={isLoading}
               >
                 {visibles.map((product) => (
                   <li key={product.num_parte}>

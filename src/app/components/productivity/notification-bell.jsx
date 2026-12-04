@@ -40,7 +40,10 @@ function AlAbrir({ alAbrir }) {
   return null;
 }
 
-export default function NotificationBell({ lang }) {
+// `menu`: renglon del menu lateral del panel (navbar-panel.jsx), con el texto
+// "Avisos" que se esconde con el menu contraido; el panel se abre a la derecha.
+// Sin variante, el boton redondo de la barra de arriba.
+export default function NotificationBell({ lang, variante = 'redondo' }) {
   const { t } = useTranslation();
   const [avisos, setAvisos] = useState([]);
   const [cargado, setCargado] = useState(false);
@@ -121,20 +124,43 @@ export default function NotificationBell({ lang }) {
 
   return (
     <Popover className="relative">
-      <PopoverButton
-        className="relative my-auto mr-3 rounded-full p-1.5 text-[rgb(var(--color-gray-base))] bg-[rgb(var(--color-card))] shadow shadow-[rgb(var(--color-galaxy))] outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--color-text))]/60"
-        aria-label={sinVer ? t('panel.notices.openWithCount', { n: sinVer }) : t('panel.notices.open')}
-      >
-        <BellIcon className="h-6 w-6 2xl:h-8 2xl:w-8" aria-hidden="true" />
-        {sinVer > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
-            {sinVer > 9 ? '9+' : sinVer}
+      {variante === 'menu' ? (
+        <PopoverButton
+          title={t('panel.notices.title')}
+          className="relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-[rgb(var(--color-text))]/70 outline-none transition-colors hover:bg-[rgb(var(--color-card))] hover:text-[rgb(var(--color-text))] focus-visible:ring-2 focus-visible:ring-[rgb(var(--color-text))]/60 contraido:justify-center contraido:px-0"
+          aria-label={sinVer ? t('panel.notices.openWithCount', { n: sinVer }) : t('panel.notices.open')}
+        >
+          <span className="relative">
+            <BellIcon className="size-5 shrink-0" aria-hidden="true" />
+            {sinVer > 0 && (
+              <span className="absolute -right-1.5 -top-1.5 hidden h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white contraido:flex">
+                {sinVer > 9 ? '9+' : sinVer}
+              </span>
+            )}
           </span>
-        )}
-      </PopoverButton>
+          <span className="flex-1 text-left contraido:sr-only">{t('panel.notices.title')}</span>
+          {sinVer > 0 && (
+            <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white contraido:hidden">
+              {sinVer > 9 ? '9+' : sinVer}
+            </span>
+          )}
+        </PopoverButton>
+      ) : (
+        <PopoverButton
+          className="relative my-auto mr-3 rounded-full p-1.5 text-[rgb(var(--color-gray-base))] bg-[rgb(var(--color-card))] shadow shadow-[rgb(var(--color-galaxy))] outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--color-text))]/60"
+          aria-label={sinVer ? t('panel.notices.openWithCount', { n: sinVer }) : t('panel.notices.open')}
+        >
+          <BellIcon className="h-6 w-6 2xl:h-8 2xl:w-8" aria-hidden="true" />
+          {sinVer > 0 && (
+            <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+              {sinVer > 9 ? '9+' : sinVer}
+            </span>
+          )}
+        </PopoverButton>
+      )}
 
       <PopoverPanel
-        anchor={{ to: 'bottom end', gap: 10, padding: 16 }}
+        anchor={variante === 'menu' ? { to: 'right end', gap: 12, padding: 16 } : { to: 'bottom end', gap: 10, padding: 16 }}
         className="z-50 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-card))] text-[rgb(var(--color-text))] shadow-xl"
       >
         <AlAbrir alAbrir={alAbrir} />

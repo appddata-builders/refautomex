@@ -12,6 +12,7 @@ import { ShoppingProvider } from '@/app/lib/shopping-context';
 import { ThemeProvider } from '@/app/lib/theme-context';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { medir } from '@/app/lib/metricas';
 
 const TOPE_ENTRADA_MS = 10_000;
 
@@ -48,7 +49,14 @@ function usePaginaCargada() {
 export default function RootLayoutClient({ children }) {
   const paginaCargada = usePaginaCargada();
   // globals.css agranda el sitio publico en pantallas grandes; el panel no.
-  const zona = usePathname()?.startsWith('/productivity') ? 'panel' : 'sitio';
+  const pathname = usePathname();
+  const zona = pathname?.startsWith('/productivity') ? 'panel' : 'sitio';
+  // Embudo del panel: una visita al dia por navegador en el sitio publico (el
+  // acceso de empleados no cuenta).
+  const esVisita = zona === 'sitio' && pathname !== '/calidad';
+  useEffect(() => {
+    if (esVisita) medir('visita');
+  }, [esVisita]);
   const [sesionRevisada, setSesionRevisada] = useState(false);
   const alRevisarSesion = useCallback(() => setSesionRevisada(true), []);
 

@@ -475,7 +475,7 @@ export default function Site() {
     };
 
     return (
-        <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-gray))] backdrop-blur-md pt-28">
+        <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-gray))] backdrop-blur-md pt-20 lg:pt-8">
             <Title
                 title={t('panel.site.title')}
                 icon={GiAutoRepair}

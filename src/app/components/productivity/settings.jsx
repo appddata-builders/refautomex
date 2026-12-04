@@ -317,7 +317,7 @@ export default function Settings() {
                     </div>
                 </div>
             )}
-            <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-galaxy))] backdrop-blur-md pt-28">
+            <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-galaxy))] backdrop-blur-md pt-20 lg:pt-8">
                 <form className="space-y-8" onSubmit={patchUserInfo}>
                     <div className="mx-auto max-w-6xl px-3 sm:px-6 pb-16">
                         <div className="rounded-2xl sm:rounded-3xl border border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg))]/60 p-3 sm:p-6 shadow-lg">

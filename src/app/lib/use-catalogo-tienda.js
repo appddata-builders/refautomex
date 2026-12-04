@@ -3,35 +3,38 @@
 import { useEffect, useMemo, useState } from 'react';
 import { conOferta, useOfertas } from '@/app/lib/ofertas-tienda';
 import { parseProductRoutes } from '@/app/lib/product-images';
-import { buildApiUrl } from '@/app/lib/refautomex-api';
+import { vehiculoAParametro } from '@/app/lib/vehiculos';
 
 /**
- * El catalogo de la tienda (getProducts, los productos de WEB) con el precio
- * de oferta de Promociones ya aplicado: el mismo que cobra el checkout. Lo
- * usa Soluciones; Productos tiene su propia carga en card-products.jsx.
+ * Las piezas de la tienda que le quedan a `vehiculo` ({ marca, modelo, anio? }),
+ * con el precio de oferta de Promociones ya aplicado: el mismo que cobra el
+ * checkout. Lo usa Soluciones para armar los kits. Sin auto no pide nada: el
+ * catalogo completo (mas de 140 mil piezas) no se baja al navegador.
  */
-export function useCatalogoTienda() {
+export function useCatalogoTienda(vehiculo) {
     const [productos, setProductos] = useState([]);
-    const [cargando, setCargando] = useState(true);
+    const [cargando, setCargando] = useState(Boolean(vehiculo));
     const [error, setError] = useState(null);
     const [intento, setIntento] = useState(0);
     const { porParte } = useOfertas();
+    const para = vehiculo?.marca && vehiculo?.modelo ? vehiculoAParametro(vehiculo) : '';
 
     useEffect(() => {
+        if (!para) {
+            setProductos([]);
+            setCargando(false);
+            return undefined;
+        }
         const controller = new AbortController();
         setCargando(true);
         setError(null);
-        fetch(buildApiUrl('/getProducts'), {
-            signal: controller.signal,
-            cache: 'no-store',
-            headers: { Accept: 'application/json, text/plain, */*' },
-        })
+        fetch(`/api/catalogo?para=${encodeURIComponent(para)}`, { signal: controller.signal, headers: { Accept: 'application/json' } })
             .then((response) => {
                 if (!response.ok) throw new Error(`Error ${response.status}: ${response.statusText}`);
                 return response.json();
             })
             .then((payload) => {
-                setProductos((payload?.[0] ?? []).map((producto) => ({
+                setProductos((payload?.productos ?? []).map((producto) => ({
                     ...producto,
                     rutasParsed: parseProductRoutes(producto.rutas),
                 })));
@@ -44,9 +47,29 @@ export function useCatalogoTienda() {
                 setCargando(false);
             });
         return () => controller.abort();
-    }, [intento]);
+    }, [para, intento]);
 
     const conOfertas = useMemo(() => productos.map((producto) => conOferta(producto, porParte)), [productos, porParte]);
 
     return { productos: conOfertas, cargando, error, reintentar: () => setIntento((n) => n + 1) };
+}
+
+let arbolPedido = null;
+
+/** Marcas, modelos y anios con piezas en la tienda (/api/vehiculos), una vez por pagina. */
+export function useArbolVehiculos() {
+    const [arbol, setArbol] = useState(null);
+    useEffect(() => {
+        let vigente = true;
+        arbolPedido ??= fetch('/api/vehiculos')
+            .then((r) => (r.ok ? r.json() : { vehiculos: [] }))
+            .then((d) => d.vehiculos ?? [])
+            .catch(() => {
+                arbolPedido = null;
+                return [];
+            });
+        arbolPedido.then((datos) => { if (vigente) setArbol(datos); });
+        return () => { vigente = false; };
+    }, []);
+    return arbol;
 }

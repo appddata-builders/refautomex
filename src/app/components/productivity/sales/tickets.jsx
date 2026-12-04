@@ -489,7 +489,7 @@ export default function Tickets() {
     ];
 
     return (
-        <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-card))] via-text-[rgb(var(--color-bg))] to-[rgb(var(--color-galaxy))] backdrop-blur-md pt-28 overflow-x-hidden">
+        <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-card))] via-text-[rgb(var(--color-bg))] to-[rgb(var(--color-galaxy))] backdrop-blur-md pt-20 lg:pt-8 overflow-x-hidden">
             <Title
                 title={t('panel.tickets.title')}
                 icon={MdSell}

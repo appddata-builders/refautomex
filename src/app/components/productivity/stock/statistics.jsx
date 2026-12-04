@@ -533,7 +533,7 @@ export default function Statistics() {
     };
 
     return (
-        <div className="min-h-screen bg-gradient-to-b from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-gray))] pb-24 pt-28">
+        <div className="min-h-screen bg-gradient-to-b from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-gray))] pb-24 pt-20 lg:pt-8">
             <Title title={t('panel.statistics.title')} icon={FaChartLine} back={t('panel.common.back')} path="/productivity" />
 
             <div className="mx-auto mt-5 max-w-7xl space-y-5 px-2 sm:px-4 xl:px-8">

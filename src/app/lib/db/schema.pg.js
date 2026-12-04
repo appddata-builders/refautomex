@@ -46,6 +46,7 @@
  * secuencias con mayusculas en el nombre; la cache ya vale 1 y no cambia nada.
  */
 
+import { sql } from 'drizzle-orm';
 import {
   boolean, date, index, integer, numeric, pgTable, primaryKey, real, text, timestamp, uniqueIndex, varchar,
 } from 'drizzle-orm/pg-core';
@@ -204,6 +205,8 @@ export const detalle = pgTable('detalle', {
   index('detalle_num_parte_idx').on(t.num_parte),
   index('detalle_idsucursal_idx').on(t.idsucursal),
   index('detalle_idlocalizacion_idx').on(t.idlocalizacion),
+  // La tienda lee los renglones de WEB por producto (scripts/dapesa-importar.mjs).
+  index('detalle_idsucursal_num_parte_idx').on(t.idsucursal, t.num_parte),
 ]);
 
 // Los productos de un kit: tabla puente kit <-> producto.
@@ -380,6 +383,12 @@ export const poliza = pgTable('poliza', {
   referencia: varchar({ length: 60 }),
 });
 
+// `fabricante`, `origen` y `busqueda` no vinieron de `drizzle-kit pull`: los
+// agrega scripts/dapesa-importar.mjs (con el mismo DDL). `fabricante` es la
+// marca de la pieza (GATES, MONROE); `marca` (idmarca) es la del auto.
+// `origen` = 'dapesa' marca lo que llego de la lista de precios de DAPESA.
+// `busqueda` es el texto en minusculas sin acentos que busca la tienda, con
+// indice de trigramas (pg_trgm).
 export const producto = pgTable('producto', {
   num_parte: varchar({ length: 100 }).primaryKey().notNull(),
   status: text().notNull(),
@@ -392,7 +401,31 @@ export const producto = pgTable('producto', {
   mod_ini: varchar({ length: 45 }),
   mod_fin: varchar({ length: 45 }),
   idelemento: integer(),
-});
+  fabricante: varchar({ length: 60 }),
+  origen: varchar({ length: 20 }),
+  busqueda: text().generatedAlwaysAs(sql`lower(translate(descripcion || ' ' || num_parte || ' ' || COALESCE(fabricante, ''), 'ÁÉÍÓÚÜÑáéíóúüñ', 'AEIOUUNaeiouun'))`),
+}, (t) => [
+  index('producto_origen_idx').on(t.origen),
+  index('producto_busqueda_trgm_idx').using('gin', t.busqueda.op('gin_trgm_ops')),
+]);
+
+// No vino de `drizzle-kit pull`: los autos de cada pieza para el filtro de la
+// tienda. La crean scripts/optimo-importar.mjs (compatibilidades de Optimo) y
+// scripts/dapesa-importar.mjs (lo que dice la descripcion), con el mismo DDL.
+// Marca y modelo con los nombres de vehiculos.js; desde/hasta null = cualquier anio.
+export const producto_vehiculo = pgTable('producto_vehiculo', {
+  num_parte: varchar({ length: 100 }).notNull().references(() => producto.num_parte, { onUpdate: 'cascade', onDelete: 'cascade' }),
+  posicion: integer().notNull(),
+  marca: varchar({ length: 40 }).notNull(),
+  modelo: varchar({ length: 80 }).notNull(),
+  variante: varchar({ length: 80 }),
+  motor: varchar({ length: 80 }),
+  desde: integer(),
+  hasta: integer(),
+}, (t) => [
+  primaryKey({ columns: [t.num_parte, t.posicion], name: 'producto_vehiculo_pk' }),
+  index('producto_vehiculo_marca_modelo_idx').on(t.marca, t.modelo),
+]);
 
 // Servicios > Promociones. La crea lib/promociones-db.js al guardar la primera
 // (el despliegue no corre db:pg:push): las dos definiciones van iguales.
@@ -466,6 +499,16 @@ export const sucursal = pgTable('sucursal', {
   whats_uno: varchar({ length: 45 }),
   whats_dos: varchar({ length: 45 }),
   direccion: varchar({ length: 255 }),
+});
+
+// No vino de `drizzle-kit pull`: el embudo de la tienda por dia de la Ciudad
+// de Mexico (visitas, agregaron al carrito, abrieron el pago). /api/metricas
+// la crea con el mismo DDL (lib/metricas-db.js) con la primera visita.
+export const trafico_dia = pgTable('trafico_dia', {
+  dia: date().primaryKey().notNull(),
+  visitas: integer().default(0).notNull(),
+  carrito: integer().default(0).notNull(),
+  pago: integer().default(0).notNull(),
 });
 
 // `username` no vino de `drizzle-kit pull`: es el usuario para entrar sin el

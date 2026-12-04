@@ -350,6 +350,35 @@ const FindProducts = forwardRef(({
 
     useImperativeHandle(ref, () => ({ refreshProducts: fetchProducts }));
 
+    // La lista de DAPESA (mas de 130 mil piezas sin existencia) no viene en
+    // getAllProducts: al escribir se buscan en el servidor y se suman como
+    // productos de WEB. No en Faltantes (todas estan en cero) ni en un folio.
+    const [listaProveedor, setListaProveedor] = useState([]);
+    const buscaEnLista = includeWebBranch && !isMissing && !folio;
+    useEffect(() => {
+        const termino = deferredTerm.trim();
+        if (!buscaEnLista || termino.length < 3 || searchType === 'Localizacion' || searchType === 'Existentes') {
+            setListaProveedor([]);
+            return undefined;
+        }
+        const controller = new AbortController();
+        const espera = setTimeout(() => {
+            fetch(`${buildApiUrl('/buscarProductos')}?q=${encodeURIComponent(termino)}`, {
+                signal: controller.signal,
+                cache: 'no-store',
+                headers: { Accept: 'application/json' },
+            })
+                .then((response) => (response.ok ? response.json() : [[]]))
+                .then((payload) => setListaProveedor((payload?.[0] || []).map((product) => createProductRecord(product, 'web'))))
+                .catch(() => {});
+        }, 250);
+        return () => {
+            clearTimeout(espera);
+            controller.abort();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deferredTerm, searchType, buscaEnLista]);
+
     useEffect(() => {
         fetchProducts();
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -362,11 +391,12 @@ const FindProducts = forwardRef(({
 
     // Lo que el modulo deja ver (filtro, decoracion y pestana) antes de buscar.
     const base = useMemo(() => {
-        let source = productFilter ? products.filter(productFilter) : products;
+        const todos = listaProveedor.length ? [...products, ...listaProveedor] : products;
+        let source = productFilter ? todos.filter(productFilter) : todos;
         if (decorateProduct) source = source.map(decorateProduct);
         if (isMissing) source = source.filter((product) => product.existencia === 0);
         return source;
-    }, [products, productFilter, decorateProduct, isMissing]);
+    }, [products, listaProveedor, productFilter, decorateProduct, isMissing]);
 
     const viewCounts = useMemo(
         () => Object.fromEntries((views || []).map((item) => [item.id, item.filter ? base.filter(item.filter).length : base.length])),

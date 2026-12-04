@@ -986,7 +986,7 @@ export default function Personal() {
     };
 
     return (
-        <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-bg))] via-transparent to-[rgb(var(--color-card))] backdrop-blur-md py-28">
+        <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-bg))] via-transparent to-[rgb(var(--color-card))] backdrop-blur-md pt-20 pb-28 lg:pt-8">
             <Title
                 title={t('panel.personal.title')}
                 icon={FaUsersViewfinder}

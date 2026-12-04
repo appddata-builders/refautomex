@@ -354,7 +354,7 @@ export default function Capture() {
     ];
 
     return (
-        <div className="min-h-screen bg-gradient-to-b from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-gray))] pb-28 pt-28">
+        <div className="min-h-screen bg-gradient-to-b from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-gray))] pb-28 pt-20 lg:pt-8">
             <Title title={t('panel.capture.pageTitle')} icon={HiClipboardDocumentList} back={t('panel.common.back')} path="/productivity" />
 
             {(view.type === 'new' || view.type === 'edit') && (

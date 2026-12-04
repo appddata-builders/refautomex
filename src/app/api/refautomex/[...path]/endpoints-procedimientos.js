@@ -68,12 +68,23 @@ const sqlProductosWeb = (conVehiculos) => `
       LEFT JOIN categoria c ON c.idcategoria = p.idcategoria
      WHERE p.status = 'A' AND d.precio > 0`;
 
-const getProducts = async () => {
+// Con la lista de DAPESA (producto.origen = 'dapesa', mas de 130 mil) el
+// catalogo completo pesa decenas de MB: la tienda lo pide por partes en
+// /api/catalogo. Aqui, sin `partes`, solo lo propio; con `partes=A,B`, esos.
+const sinListaDeProveedor = `AND p.num_parte NOT IN (SELECT num_parte FROM producto WHERE origen = 'dapesa')`;
+
+const getProducts = async ({ query }) => {
+  const partes = String(query?.get('partes') ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 200);
+  const filtro = partes.length ? 'AND p.num_parte = ANY(?::varchar[])' : sinListaDeProveedor;
+  const params = partes.length ? [partes] : [];
+  const leer = async (conVehiculos, conOrigen) => llamar(`${sqlProductosWeb(conVehiculos)} ${partes.length || conOrigen ? filtro : ''}`, params);
   try {
-    return { cuerpo: await llamar(sqlProductosWeb(true)) };
+    return { cuerpo: await leer(true, true) };
   } catch (error) {
+    // 42P01: sin producto_vehiculo; 42703: sin la columna origen (antes de la lista de DAPESA).
+    if (error?.code === '42703') return { cuerpo: await leer(true, false) };
     if (error?.code !== '42P01') throw error;
-    return { cuerpo: await llamar(sqlProductosWeb(false)) };
+    return { cuerpo: await leer(false, true).catch((e) => (e?.code === '42703' ? leer(false, false) : Promise.reject(e))) };
   }
 };
 
@@ -108,6 +119,24 @@ const getInvoices = async () => ({
   ),
 });
 
+// Las piezas de la lista de DAPESA que nadie ha surtido (sin existencia ni
+// renglon en una sucursal fisica) no entran a las listas completas del panel:
+// son mas de 130 mil. Se encuentran con /buscarProductos; en cuanto una tiene
+// existencia, aparece como cualquier otra.
+const SIN_LISTA_DE_PROVEEDOR = `
+          AND NOT (p.origen = 'dapesa' AND NOT EXISTS (
+                SELECT 1 FROM detalle dx WHERE dx.num_parte = p.num_parte AND (dx.existencia > 0 OR dx.idsucursal <> 1)))`;
+
+// Antes de la carga de DAPESA no hay columna `origen` (42703): sin filtro.
+const conFiltroDeLista = async (leer) => {
+  try {
+    return await leer(SIN_LISTA_DE_PROVEEDOR);
+  } catch (error) {
+    if (error?.code !== '42703') throw error;
+    return leer('');
+  }
+};
+
 // GetAllProducts(idsucursal)
 const getAllProducts = async ({ body }) => {
   const idsucursal = body?.idsucursal ? Number.parseInt(body.idsucursal, 10) : null;
@@ -121,7 +150,7 @@ const getAllProducts = async ({ body }) => {
   // cuando la descripcion no dice de que auto es): LEFT JOIN, o el producto
   // desapareceria del buscador.
   return {
-    cuerpo: await llamar(
+    cuerpo: await conFiltroDeLista((filtro) => llamar(
       `SELECT p.num_parte, p.descripcion, d.precio, d.costo, g.grupo, g.idgrupo,
               c.idcategoria, c.categoria, d.existencia, COALESCE(l.localizacion, '') AS localizacion,
               s.sucursal, s.idsucursal, p.mod_ini, p.mod_fin, ma.marca, ma.idmarca,
@@ -137,14 +166,55 @@ const getAllProducts = async ({ body }) => {
          INNER JOIN proveedor pr USING (idproveedor)
          LEFT JOIN marca ma USING (idmarca)
         WHERE p.status = 'A'
-          AND (?::int IS NULL OR s.idsucursal = ?::int)
+          AND (?::int IS NULL OR s.idsucursal = ?::int) ${filtro}
         GROUP BY p.num_parte, p.descripcion, d.precio, d.costo, g.grupo, g.idgrupo,
                  c.idcategoria, c.categoria, d.existencia, l.localizacion,
                  s.sucursal, s.idsucursal, d.utilidad, p.mod_ini, p.mod_fin,
                  ma.marca, ma.idmarca, pr.empresa`,
       [sucursal, sucursal]
-    ),
+    )),
   };
+};
+
+// buscarProductos?q=: las piezas de la lista de DAPESA que no entran a
+// getAllProducts (sin existencia), para el buscador del panel. Hasta 60, con
+// la forma de getAllProducts en WEB. Cada palabra tiene que estar en la
+// descripcion, el numero de parte o la marca (columna `busqueda`).
+const buscarProductos = async ({ query }) => {
+  const texto = String(query?.get('q') ?? '').slice(0, 120);
+  const palabras = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/).filter((p) => p.length >= 2).slice(0, 6);
+  if (texto.trim().length < 3 || !palabras.length) return { cuerpo: [[]] };
+  const comodines = palabras.map((p) => `%${p}%`);
+  try {
+    return {
+      cuerpo: await llamar(
+        `SELECT p.num_parte, p.descripcion, d.precio, d.costo, g.grupo, g.idgrupo,
+                c.idcategoria, c.categoria, d.existencia, COALESCE(l.localizacion, '') AS localizacion,
+                s.sucursal, s.idsucursal, p.mod_ini, p.mod_fin, ma.marca, ma.idmarca,
+                d.utilidad, pr.empresa AS ultimo, p.fabricante,
+                COALESCE((SELECT json_agg(i.ruta) FROM imagenes i WHERE i.num_parte = p.num_parte), '[]'::json) AS rutas
+           FROM producto p
+           JOIN detalle d ON d.num_parte = p.num_parte AND d.idsucursal = 1
+           JOIN sucursal s ON s.idsucursal = d.idsucursal
+           LEFT JOIN localizacion l ON l.idlocalizacion = d.idlocalizacion
+           LEFT JOIN categoria c ON c.idcategoria = p.idcategoria
+           LEFT JOIN grupo g ON g.idgrupo = p.idgrupo
+           LEFT JOIN proveedor pr ON pr.idproveedor = p.idproveedor
+           LEFT JOIN marca ma ON ma.idmarca = p.idmarca
+          WHERE p.status = 'A' AND p.origen = 'dapesa'
+            AND NOT EXISTS (SELECT 1 FROM detalle dx WHERE dx.num_parte = p.num_parte AND (dx.existencia > 0 OR dx.idsucursal <> 1))
+            AND ${comodines.map(() => 'p.busqueda LIKE ?').join(' AND ')}
+          ORDER BY (lower(p.num_parte) LIKE ?) DESC, p.descripcion
+          LIMIT 60`,
+        [...comodines, `${palabras[0]}%`]
+      ),
+    };
+  } catch (error) {
+    // Antes de la carga de DAPESA no hay columnas origen ni busqueda.
+    if (error?.code === '42703') return { cuerpo: [[]] };
+    throw error;
+  }
 };
 
 // webHistorySales(idusuario) se quito: devolvia las compras de cualquier
@@ -183,7 +253,7 @@ const getWarehouseProducts = async () => {
       WHERE p.status = 'E'`
   );
 
-  const conDetalle = await consultar(
+  const conDetalle = await conFiltroDeLista((filtro) => consultar(
     `SELECT p.num_parte, p.descripcion, p.mod_ini, p.mod_fin, p.idgrupo, g.grupo,
             p.idcategoria, c.categoria, p.idmarca, p.status, d.idsucursal, s.sucursal,
             l.localizacion, d.existencia, d.costo, d.precio, d.aiva, d.utilidad
@@ -193,8 +263,8 @@ const getWarehouseProducts = async () => {
        INNER JOIN detalle d USING (num_parte)
        INNER JOIN sucursal s USING (idsucursal)
        LEFT JOIN localizacion l USING (idlocalizacion)
-      WHERE p.status = 'A'`
-  );
+      WHERE p.status = 'A' ${filtro}`
+  ));
 
   return { cuerpo: [sinDetalle, conDetalle] };
 };
@@ -383,6 +453,7 @@ export const PROCEDIMIENTOS = {
     getSaleDetails,
     getWarehouseProducts,
     getFolioHistory,
+    buscarProductos,
   },
   POST: {
     getAllProducts,

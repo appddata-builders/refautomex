@@ -764,7 +764,7 @@ export default function CalendarPlanner() {
   const campo = 'w-full rounded-lg border border-[rgb(var(--color-border))]/80 bg-[rgb(var(--color-card))] px-3 py-2 text-sm text-[rgb(var(--color-text))] shadow-inner outline-none focus:ring-2 focus:ring-[rgb(var(--color-accent))]/70';
 
   return (
-    <div className="min-h-screen w-full bg-[rgb(var(--color-bg))] px-4 pt-24 pb-12">
+    <div className="min-h-screen w-full bg-[rgb(var(--color-bg))] px-4 pt-20 lg:pt-8 pb-12">
       <div className="mx-auto max-w-7xl space-y-6">
         <div className="rounded-3xl bg-gradient-to-r from-[rgb(var(--color-galaxy))]/25 via-[rgb(var(--color-accent))]/20 to-[rgb(var(--color-card))]/20 border border-[rgb(var(--color-border))]/70 p-6 shadow-2xl shadow-[rgb(var(--color-galaxy))]/30 flex flex-col gap-3 mt-10">
           <div className="flex items-center gap-3">

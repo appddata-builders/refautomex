@@ -291,7 +291,7 @@ export default function Devolution() {
     };
 
     return (
-        <div className="isolate bg-[rgb(var(--color-bg))] px-6 py-24 sm:py-32 lg:px-8">
+        <div className="isolate bg-[rgb(var(--color-bg))] px-6 pt-20 pb-24 sm:pb-32 lg:px-8 lg:pt-8">
             <Title 
             title={t('panel.devolution.title')}
             icon={MdSell}

@@ -49,6 +49,14 @@ const CLASE_DE = {
     'suspension/Amortiguadores': 'mediano',
     'suspension/Mangos': 'mediano',
     'clutch/Kits de clutch': 'mediano',
+    // DAPESA
+    'electrico/Marchas y alternadores': 'mediano',
+    'transmision/Semiejes y flechas de mando': 'voluminoso',
+    'transmision/Cardanes y soportes': 'mediano',
+    'transmision/Diferencial': 'mediano',
+    'suspension/Resortes y bolsas de aire': 'mediano',
+    'motor/Árboles de levas': 'mediano',
+    'industrial/Mangueras industriales': 'mediano',
 };
 
 /**

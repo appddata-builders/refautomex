@@ -25,8 +25,8 @@ import { descuentoDe, limpiarCodigo } from '@/app/lib/cupones';
 import { useVehiculo } from '@/app/lib/use-vehiculo';
 import { etiquetaVehiculo } from '@/app/lib/vehiculos';
 import { useCart } from '@/app/lib/shopping-context';
+import { medir } from '@/app/lib/metricas';
 import { conOferta, useOfertas } from '@/app/lib/ofertas-tienda';
-import { buildApiUrl } from '@/app/lib/refautomex-api';
 import { getStorageValue } from '@/app/lib/storage-values';
 import { resolveMainProductImage } from '@/app/lib/product-images';
 import { useTranslation } from '@/app/lib/text/text-provider';
@@ -152,6 +152,11 @@ export default function Checkout() {
   const [cuponError, setCuponError] = useState('');
   const [aplicandoCupon, setAplicandoCupon] = useState(false);
   useEffect(() => { setCp(leerCp()); }, []);
+  // Embudo del panel: abrio el pago con algo que pagar (no al volver de Stripe).
+  const hayQuePagar = cart.length > 0 && !isSuccessStatus;
+  useEffect(() => {
+    if (hayQuePagar) medir('pago');
+  }, [hayQuePagar]);
   const cambiarCp = (valor) => {
     const limpio = valor.replace(/\D/g, '').slice(0, 5);
     setCp(limpio);
@@ -162,21 +167,25 @@ export default function Checkout() {
     }
   };
 
+  // Precio vigente y tamano de envio de lo que hay en el carrito, y solo de
+  // eso: el catalogo completo pesa decenas de MB (/api/catalogo?partes=).
+  const partesDelCarrito = useMemo(() => [...new Set(cart.map((item) => item.num_parte).filter(Boolean))].sort().join(','), [cart]);
   useEffect(() => {
-    if (isSuccessStatus) return undefined;
+    if (isSuccessStatus || !partesDelCarrito) return undefined;
     const controller = new AbortController();
-    fetch(buildApiUrl('/getProducts'), { cache: 'no-store', signal: controller.signal })
+    fetch(`/api/catalogo?partes=${encodeURIComponent(partesDelCarrito)}`, { cache: 'no-store', signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
       .then((payload) => {
         if (!payload) return;
-        setPreciosWeb(new Map((payload?.[0] || []).map((product) => [product.num_parte, Number(product.precio)])));
-        setClasesWeb(new Map((payload?.[0] || []).map((product) => [product.num_parte, claseEnvio(product)])));
+        const productos = payload.productos || [];
+        setPreciosWeb(new Map(productos.map((product) => [product.num_parte, Number(product.precio)])));
+        setClasesWeb(new Map(productos.map((product) => [product.num_parte, claseEnvio(product)])));
       })
       .catch(() => {
         // Sin precios nuevos se queda el del carrito; el cobro igual usa los de la base.
       });
     return () => controller.abort();
-  }, [isSuccessStatus]);
+  }, [isSuccessStatus, partesDelCarrito]);
 
   useEffect(() => {
     if (!preciosWeb || cargandoOfertas || isSuccessStatus || !cart.length) return;

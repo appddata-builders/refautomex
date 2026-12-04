@@ -163,7 +163,7 @@ export default function Promotions() {
     };
 
     return (
-        <div className="min-h-screen bg-gradient-to-b from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-gray))] pb-24 pt-28">
+        <div className="min-h-screen bg-gradient-to-b from-[rgb(var(--color-bg))] via-[rgb(var(--color-card))] to-[rgb(var(--color-gray))] pb-24 pt-20 lg:pt-8">
             <Title title={t('panel.promotions.title')} icon={PiSealPercentFill} back={t('panel.common.back')} path="/productivity" />
 
             {edicion ? (

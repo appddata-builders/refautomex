@@ -11,9 +11,9 @@ import { formatoPrecio } from '@/app/lib/ofertas-tienda';
 import { resolveMainProductImage } from '@/app/lib/product-images';
 import { useCart } from '@/app/lib/shopping-context';
 import { KITS, armarKit, buscarKit, enlaceWhatsappTienda } from '@/app/lib/soluciones';
-import { useCatalogoTienda } from '@/app/lib/use-catalogo-tienda';
+import { useArbolVehiculos, useCatalogoTienda } from '@/app/lib/use-catalogo-tienda';
 import { guardarVehiculo, useVehiculo } from '@/app/lib/use-vehiculo';
-import { arbolDeVehiculos, etiquetaVehiculo, vehiculoAParametro, vehiculoDeParametro } from '@/app/lib/vehiculos';
+import { etiquetaVehiculo, vehiculoAParametro, vehiculoDeParametro } from '@/app/lib/vehiculos';
 import { useTranslation } from '@/app/lib/text/text-provider';
 
 const SINTOMAS = [1, 2, 3, 4];
@@ -30,11 +30,8 @@ export default function Kit({ slug, vehiculoParam = '' }) {
     const guardado = useVehiculo();
     const [elegido, setElegido] = useState(() => vehiculoDeParametro(vehiculoParam));
     const vehiculo = elegido ?? guardado;
-    const { productos, cargando, error, reintentar } = useCatalogoTienda();
-    const arbol = useMemo(
-        () => (cargando ? null : arbolDeVehiculos(productos)),
-        [productos, cargando]
-    );
+    const { productos, cargando, error, reintentar } = useCatalogoTienda(vehiculo);
+    const arbol = useArbolVehiculos();
 
     const elegir = (nuevo) => {
         setElegido(nuevo);

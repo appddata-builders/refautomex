@@ -179,7 +179,7 @@ export default function Quotes() {
     };
 
     return (
-        <div className="min-h-screen overflow-x-hidden bg-gradient-to-b from-[rgb(var(--color-card))] via-[rgb(var(--color-bg))] to-[rgb(var(--color-galaxy))] pb-16 pt-28 backdrop-blur-md">
+        <div className="min-h-screen overflow-x-hidden bg-gradient-to-b from-[rgb(var(--color-card))] via-[rgb(var(--color-bg))] to-[rgb(var(--color-galaxy))] pb-16 pt-20 lg:pt-8 backdrop-blur-md">
             <Title title={t('panel.quotes.title')} icon={MdRequestQuote} back={t('panel.common.back')} path="/productivity" />
 
             <div className="mx-auto mt-6 max-w-[1700px] px-2 xl:px-8">

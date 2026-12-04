@@ -1,13 +1,13 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import MetaHead from '@/app/components/meta-head';
 import KitTiles from '@/app/components/principal/solutions/kit-tiles';
 import VehicleBar from '@/app/components/principal/solutions/vehicle-bar';
 import { cobertura } from '@/app/lib/soluciones';
-import { useCatalogoTienda } from '@/app/lib/use-catalogo-tienda';
+import { useArbolVehiculos, useCatalogoTienda } from '@/app/lib/use-catalogo-tienda';
 import { guardarVehiculo, useVehiculo } from '@/app/lib/use-vehiculo';
-import { arbolDeVehiculos, etiquetaCorta, vehiculoAParametro, vehiculoDeParametro } from '@/app/lib/vehiculos';
+import { etiquetaCorta, vehiculoAParametro, vehiculoDeParametro } from '@/app/lib/vehiculos';
 import { useTranslation } from '@/app/lib/text/text-provider';
 
 /**
@@ -20,11 +20,8 @@ export default function Solutions({ vehiculoParam = '' }) {
     const guardado = useVehiculo();
     const [elegido, setElegido] = useState(() => vehiculoDeParametro(vehiculoParam));
     const vehiculo = elegido ?? guardado;
-    const { productos, cargando } = useCatalogoTienda();
-    const arbol = useMemo(
-        () => (cargando ? null : arbolDeVehiculos(productos)),
-        [productos, cargando]
-    );
+    const { productos, cargando } = useCatalogoTienda(vehiculo);
+    const arbol = useArbolVehiculos();
 
     const elegir = (nuevo) => {
         setElegido(nuevo);
