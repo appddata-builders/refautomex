@@ -329,6 +329,18 @@ export const clasificarDapesa = ({ linea, descripcion }) => {
     return { slug: 'accesorios', subcategoria: 'Varios' };
 };
 
+/* ------------------------------------------------------------- fotos --- */
+
+/**
+ * Si la foto de una pieza de Optimo ({ category, subcategory }) sirve para la de DAPESA ({ slug, subcategoria }) con
+ * el mismo numero (`llave`: plano y sin espacios). Los numeros cortos se repiten entre marcas (el tensor Gates 36086
+ * y la equivalencia "36086" de un radiador): con menos de 8 caracteres la pieza tiene que ser de la misma categoria,
+ * y con 5, de la misma subcategoria.
+ */
+export const fotoCompatible = (llave, dapesa, optimo) =>
+    llave.length >= 8
+    || (dapesa.slug === optimo.category && (llave.length >= 6 || dapesa.subcategoria === optimo.subcategory));
+
 /* ------------------------------------------------------------- anios --- */
 
 const ANIO_MIN = 1950;

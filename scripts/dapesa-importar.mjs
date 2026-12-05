@@ -23,7 +23,8 @@
  *     descripcion, con los nombres de vehiculos.js), para el filtro de la
  *     tienda. Los productos de WEB que no tenian vehiculos tambien los reciben.
  *   - Fotos: las de Optimo cuando la pieza es equivalente a una de su catalogo
- *     (ya estan en el bucket como productos/optimo/<sha>.webp).
+ *     del mismo tipo (ya estan en el bucket como productos/optimo/<sha>.webp).
+ *     Las de Optimo que ya no le tocan a una pieza de DAPESA se quitan.
  *   - Grupos en ingles (Direction, Brakes...): sus productos pasan al de
  *     espanol y se borran, o se renombran si no hay uno en espanol.
  *   - Columnas nuevas de `producto`: fabricante, origen y busqueda (texto para
@@ -48,7 +49,7 @@ import { gunzipSync } from 'node:zlib';
 
 import { precioTienda, sinIva, utilidadDe } from '../src/app/lib/precios-tienda.mjs';
 import { CATEGORIAS_TIENDA, GRUPOS_EN_INGLES } from '../src/app/lib/categorias-tienda.mjs';
-import { clasificarDapesa, plano, vehiculosDapesa } from '../src/app/lib/dapesa.mjs';
+import { clasificarDapesa, fotoCompatible, plano, vehiculosDapesa } from '../src/app/lib/dapesa.mjs';
 import { marcaCanonica, modeloCanonico, vehiculosDe } from '../src/app/lib/vehiculos.js';
 
 const require = createRequire(import.meta.url);
@@ -98,22 +99,29 @@ const leerLista = () => {
         .filter((p) => p.sku && p.publico > 0);
 };
 
-// Piezas de Optimo con foto, por cualquiera de sus numeros (SKU, OEM, equivalencias).
+// Piezas de Optimo con foto, por cualquiera de sus numeros (SKU, OEM, equivalencias). Presta sus fotos la
+// primera que sea el mismo tipo de pieza (fotoCompatible).
 const leerFotosOptimo = () => {
     const llave = (s) => plano(s).replace(/ /g, '');
     const fotos = new Map();
     const { products } = JSON.parse(gunzipSync(readFileSync(OPTIMO)).toString('utf8'));
     for (const p of products) {
         if (!p.images?.length) continue;
-        const rutas = p.images.map((img) => `productos/optimo/${img.sha}.webp`);
+        const pieza = { rutas: p.images.map((img) => `productos/optimo/${img.sha}.webp`), category: p.category, subcategory: p.subcategory };
         const numeros = [p.sku, ...(p.oem ?? []), ...(p.equivalents ?? []).flatMap((e) => String(e).split('/'))];
         for (const n of numeros) {
             const k = llave(n);
-            if (k.length >= 5 && !fotos.has(k)) fotos.set(k, rutas);
+            if (k.length < 5) continue;
+            if (fotos.has(k)) fotos.get(k).push(pieza);
+            else fotos.set(k, [pieza]);
         }
     }
-    return (sku) => fotos.get(llave(sku)) ?? null;
+    return (sku, clase) => {
+        const k = llave(sku);
+        return fotos.get(k)?.find((pieza) => fotoCompatible(k, clase, pieza))?.rutas ?? [];
+    };
 };
+const esDeOptimo = (ruta) => ruta.startsWith('productos/optimo/');
 
 /** "BOMBA AGUA TSURU 92-17" + "KNADIAN" -> hasta 100 caracteres con la marca al final. */
 const descripcionDe = (p) => {
@@ -176,7 +184,11 @@ const planear = async (db, lista, fotoDe) => {
     const conExistencia = new Set((await db.query(
         'SELECT DISTINCT num_parte FROM detalle WHERE existencia > 0 OR idsucursal <> $1', [SUCURSAL_WEB]
     )).rows.map((r) => r.num_parte));
-    const fotos = new Set((await db.query('SELECT DISTINCT num_parte FROM imagenes')).rows.map((r) => r.num_parte));
+    const fotos = new Map();
+    for (const r of (await db.query('SELECT num_parte, ruta FROM imagenes')).rows) {
+        if (fotos.has(r.num_parte)) fotos.get(r.num_parte).push(r.ruta);
+        else fotos.set(r.num_parte, [r.ruta]);
+    }
     const grupos = await db.query('SELECT idgrupo, grupo FROM grupo ORDER BY idgrupo');
     const categorias = await db.query('SELECT idcategoria, categoria FROM categoria');
     const marcas = await db.query('SELECT idmarca, marca FROM marca');
@@ -211,6 +223,7 @@ const planear = async (db, lista, fotoDe) => {
         renombrados: [],
         ocultar: [],
         fotos: [],
+        fotosQuitar: [],
         vehiculos: [],
         vehiculosPropios: [],
         canonicos: [],
@@ -302,10 +315,12 @@ const planear = async (db, lista, fotoDe) => {
             plan.webNuevos.push({ iddetalle: renglon.iddetalle, num_parte: parte, costo: fila.costo, precio: fila.precio });
         }
 
-        if (!fotos.has(parte)) {
-            const rutas = fotoDe(p.sku);
-            if (rutas) rutas.forEach((ruta) => plan.fotos.push({ num_parte: parte, ruta }));
-        }
+        // Las de Optimo que ya no le tocan se quitan (otra pieza con el mismo numero); sin fotos, recibe las suyas.
+        const actuales = fotos.get(parte) ?? [];
+        const rutas = fotoDe(p.sku, clase);
+        const sobran = actuales.filter((ruta) => esDeOptimo(ruta) && !rutas.includes(ruta));
+        sobran.forEach((ruta) => plan.fotosQuitar.push({ num_parte: parte, ruta }));
+        if (actuales.length === sobran.length) rutas.forEach((ruta) => plan.fotos.push({ num_parte: parte, ruta }));
         if (autos.length) plan.vehiculos.push({ num_parte: parte, vehiculos: autos });
     }
 
@@ -491,6 +506,13 @@ const aplicar = async (db, plan) => {
             );
         }
 
+        for (const lote of lotes(plan.fotosQuitar)) {
+            await db.query(
+                `DELETE FROM imagenes i USING unnest($1::varchar[], $2::varchar[]) AS u(num_parte, ruta)
+                  WHERE i.num_parte = u.num_parte AND i.ruta = u.ruta`,
+                [lote.map((f) => f.num_parte), lote.map((f) => f.ruta)]
+            );
+        }
         for (const lote of lotes(plan.fotos)) {
             await db.query(
                 `INSERT INTO imagenes (ruta, num_parte)
@@ -533,6 +555,7 @@ const resumen = (plan, lista) => ({
     renglonesWebNuevosOCambiados: plan.webNuevos.length,
     ocultosPorqueYaNoVienen: plan.ocultar.length,
     conFotoDeOptimo: new Set(plan.fotos.map((f) => f.num_parte)).size,
+    fotosDeOtraPiezaQuitadas: new Set(plan.fotosQuitar.map((f) => f.num_parte)).size,
     conVehiculos: plan.vehiculos.length,
     propiosWebConVehiculosNuevos: plan.vehiculosPropios.length,
     vehiculosDeOptimoRenombrados: plan.canonicos.length,
