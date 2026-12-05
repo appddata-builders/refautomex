@@ -49,7 +49,7 @@ import { gunzipSync } from 'node:zlib';
 
 import { precioTienda, sinIva, utilidadDe } from '../src/app/lib/precios-tienda.mjs';
 import { CATEGORIAS_TIENDA, GRUPOS_EN_INGLES } from '../src/app/lib/categorias-tienda.mjs';
-import { clasificarDapesa, fotoCompatible, nombreDapesa, plano, vehiculosDapesa } from '../src/app/lib/dapesa.mjs';
+import { clasificarDapesa, fotoCompatible, mismaPieza, mismoLado, nombreDapesa, plano, vehiculosDapesa } from '../src/app/lib/dapesa.mjs';
 import { marcaCanonica, modeloCanonico, vehiculosDe } from '../src/app/lib/vehiculos.js';
 
 const require = createRequire(import.meta.url);
@@ -99,15 +99,15 @@ const leerLista = () => {
         .filter((p) => p.sku && p.publico > 0);
 };
 
-// Piezas de Optimo con foto, por cualquiera de sus numeros (SKU, OEM, equivalencias). Presta sus fotos la
-// primera que sea el mismo tipo de pieza (fotoCompatible).
+// Piezas de Optimo con foto, por cualquiera de sus numeros (SKU, OEM, equivalencias). Presta sus fotos una que sea la
+// misma pieza (fotoCompatible y mismaPieza), del mismo lado si la hay; si ninguna lo es, la pieza se queda sin foto.
 const leerFotosOptimo = () => {
     const llave = (s) => plano(s).replace(/ /g, '');
     const fotos = new Map();
     const { products } = JSON.parse(gunzipSync(readFileSync(OPTIMO)).toString('utf8'));
     for (const p of products) {
         if (!p.images?.length) continue;
-        const pieza = { rutas: p.images.map((img) => `productos/optimo/${img.sha}.webp`), category: p.category, subcategory: p.subcategory };
+        const pieza = { rutas: p.images.map((img) => `productos/optimo/${img.sha}.webp`), name: p.name, category: p.category, subcategory: p.subcategory };
         const numeros = [p.sku, ...(p.oem ?? []), ...(p.equivalents ?? []).flatMap((e) => String(e).split('/'))];
         for (const n of numeros) {
             const k = llave(n);
@@ -116,16 +116,16 @@ const leerFotosOptimo = () => {
             else fotos.set(k, [pieza]);
         }
     }
-    return (sku, clase) => {
+    return (sku, clase, nombre) => {
         const k = llave(sku);
-        return fotos.get(k)?.find((pieza) => fotoCompatible(k, clase, pieza))?.rutas ?? [];
+        const misma = (fotos.get(k) ?? []).filter((pieza) => fotoCompatible(k, clase, pieza) && mismaPieza(nombre, pieza.name));
+        return (misma.find((pieza) => mismoLado(nombre, pieza.name)) ?? misma[0])?.rutas ?? [];
     };
 };
 const esDeOptimo = (ruta) => ruta.startsWith('productos/optimo/');
 
 /** "BOMBA AGUA TSURU 92-17" + "KNADIAN" -> "Bomba agua Nissan Tsuru 92-17 Knadian" (nombreDapesa), hasta 100 caracteres. */
-const descripcionDe = (p, clase) => {
-    const { nombre } = nombreDapesa({ descripcion: p.descripcion, linea: p.linea, fabricante: p.fabricante, sku: p.sku, clase });
+const descripcionDe = (p, nombre) => {
     const marca = p.fabricante.split(' ').map((w) => (w.length <= 3 ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(' ');
     if (plano(nombre).includes(plano(p.fabricante))) return nombre.slice(0, 100);
     const texto = `${nombre} ${marca}`;
@@ -292,11 +292,12 @@ const planear = async (db, lista, fotoDe) => {
         if (enLista.has(parte)) continue;
         enLista.add(parte);
 
+        const { nombre } = nombreDapesa({ descripcion: p.descripcion, linea: p.linea, fabricante: p.fabricante, sku: p.sku, clase });
         const autos = vehiculosDeTexto(p.descripcion);
         const primero = autos[0];
         const fila = {
             num_parte: parte,
-            descripcion: descripcionDe(p, clase),
+            descripcion: descripcionDe(p, nombre),
             fabricante: p.fabricante,
             idgrupo: grupoDe.get(clase.slug) ?? 0,
             categoria: pedirCategoria(clase.subcategoria),
@@ -318,7 +319,7 @@ const planear = async (db, lista, fotoDe) => {
 
         // Las de Optimo que ya no le tocan se quitan (otra pieza con el mismo numero); sin fotos, recibe las suyas.
         const actuales = fotos.get(parte) ?? [];
-        const rutas = fotoDe(p.sku, clase);
+        const rutas = fotoDe(p.sku, clase, nombre);
         const sobran = actuales.filter((ruta) => esDeOptimo(ruta) && !rutas.includes(ruta));
         sobran.forEach((ruta) => plan.fotosQuitar.push({ num_parte: parte, ruta }));
         if (actuales.length === sobran.length) rutas.forEach((ruta) => plan.fotos.push({ num_parte: parte, ruta }));

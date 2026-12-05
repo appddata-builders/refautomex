@@ -1066,6 +1066,7 @@ CORTO CORTA|corto|corta
 RECTO RECTA|recto|recta
 REFORZ REFORZADO REFORZADA|reforzado|reforzada
 FRON FRONT FRONTAL|frontal
+ANTERIOR|anterior
 MAESTRO MTRO|maestro|maestra
 ESCLAVO|esclavo|esclava
 LOCO LOCA|loco|loca
@@ -1344,6 +1345,8 @@ const CONTEXTO = [
     [null, /\bPICK UP\b/g, 'pick-up'],
     [null, /\bAA\b/g, 'A/A'],
     [null, /\bC MTRO\b/g, 'cilindro maestro'],
+    [null, /\b(DISCO?|ROTOR|ROT|DV)\b(.*?)\bVENT\b/g, '$1$2 ventilado'],
+    [null, /\b(DEL|TRAS|TRA|INF|SUP|DER|IZQ) ANT\b|\bANT(?= (DER|IZQ|INF|SUP)\b)/g, (m) => m.replace(/ANT$|^ANT/, 'ANTERIOR')],
     [null, /\bCM FREN\w*\b/g, 'cilindro maestro de freno'],
     [null, /\bJ CAB\b/g, 'junta de cabeza'],
     [/CABLE|BUJIA/, /\bJ CABLES?\b/g, 'juego de cables de bujía'],
@@ -1398,6 +1401,7 @@ const ESPANOL = /(CION|SION|ADO|ADA|IDO|IDA|ERO|ERA|ORA|ADOR|MIENTO|ILLA|ILLO|ET
 // genero de una pieza ya escrita ("cables de bujía" -> cables: m)
 const GENERO = new Map([...PIEZAS.values()].map(([texto, g]) => [texto.split(' ')[0], g]));
 const CONECTORES = /^(de|y|o|con|sin|para|por|en|del)$/;
+const ADJ_TEXTO = new Map([...ADJETIVOS.values()].flatMap((a) => a.map((t) => [t, a])));
 const SIGLAS = new Set(['DOHC', 'SOHC', 'MPFI', 'EPDM', 'BULK', 'HVAC', 'OBDII']);
 
 /**
@@ -1440,7 +1444,11 @@ export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '
         const partes = tok.split(/([/-])/);
         const leidas = partes.map((p) => {
             if (p === '/' || p === '-' || !p) return { t: p };
-            if (/[a-záéíóúñ]/.test(p)) return GENERO.has(p) ? { t: p, pieza: true, g: GENERO.get(p) } : { t: p, palabra: true };
+            if (/[a-záéíóúñ]/.test(p)) {
+                if (GENERO.has(p)) return { t: p, pieza: true, g: GENERO.get(p) };
+                const adj = ADJ_TEXTO.get(p);
+                return adj ? { t: p, adj } : { t: p, palabra: true };
+            }
             if (/^\d{2,4}$/.test(p) && partes.length === 3 && partes[1] === '-' && !partes[2]) return { t: `${p} en adelante`, codigo: true };
             if (/\d/.test(p)) return { t: p, codigo: true };
             const marca = MARCAS.get(p) ?? (i === 0 ? MARCAS_AL_INICIO.get(p) : null);
@@ -1516,4 +1524,68 @@ export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '
     if (!generica && nombre.split(' ').length <= 2) nombre = [nombre, fabricante.split(' ').map(titulo).join(' '), sku].filter(Boolean).join(' ');
     nombre = nombre.charAt(0).toUpperCase() + nombre.slice(1);
     return { nombre, refs };
+};
+
+/* -------------------------------------------------------- misma pieza --- */
+
+const palabraPlana = (w) => plano(singular(w.toLowerCase())).replace(/^(DELANTER|TRASER|IZQUIERD|DERECH)A$/, '$1O');
+// Piezas que el nombre solo ya dice cual es; las demas ("bomba", "filtro", "sensor", "polea", "kit"...) necesitan
+// de que: bomba de agua no es bomba de gasolina.
+const PIEZA_SOLA = new Set(`RADIADOR AMORTIGUADOR BALATA TERMINAL HORQUILLA ROTULA BIELETA MAZA ESPIGA CRUCETA BOBINA BUJIA
+INYECTOR TERMOSTATO MOTOVENTILADOR COLLARIN PISTON ANILLO ESTABILIZADOR SEMIEJE YUGO TAMBOR CALIPER CARBURADOR ALTERNADOR
+FARO CALAVERA ESPEJO FACIA MANIJA CUARTO TOLVA REJILLA PARRILLA MOLDURA SALPICADERA DEFENSA CLAXON FLOTADOR MUELLE
+RESORTE TOPE CHUMACERA TURBO`.split(/\s+/).map((w) => palabraPlana(w)));
+// Lo que nombra el lugar de la pieza: una superior no es una inferior (izquierda y derecha si son la misma pieza).
+const EJES = [['DELANTERO', 'TRASERO'], ['SUPERIOR', 'INFERIOR'], ['INTERIOR', 'EXTERIOR']];
+const LADOS = ['IZQUIERDO', 'DERECHO'];
+// Lo que dice para que es la pieza: "bomba de AGUA", "sensor de POSICION de CIGUENAL", "polea LOCA", "kit de DISTRIBUCION".
+const PARA_QUE = new Set(`AGUA ACEITE GASOLINA COMBUSTIBLE AIRE CABINA FRENO CLUTCH EMBRAGUE DIRECCION OXIGENO TEMPERATURA
+POSICION CIGUENAL LEVAS ARBOL DISTRIBUCION ALTERNADOR MOTOR TRANSMISION VELOCIDADES VELOCIDAD ACELERADOR COFRE CAJUELA MANO
+ESTACIONAMIENTO ENCENDIDO IGNICION ESCAPE ADMISION CABEZA MULTIPLE PUNTERIAS CARTER RADIADOR BIELA BANCADA
+RUEDA AMORTIGUADOR ESTABILIZADOR BUJIA CADENA BANDA TIEMPO REFRIGERANTE ANTICONGELANTE LIMPIAPARABRISAS VELOCIMETRO
+HORQUILLA CARDAN DIFERENCIAL CORONA EJE MAZA ACCESORIOS LOCA TENSORA DISCO TAMBOR CALIPER CRISTAL PUERTA VENTILADOR
+PRESION VOLTAJE MARCHA EMPAQUE EMPUJE SELECTOR CAMBIOS CALEFACCION TURBO TURBOCARGADOR CLIMA EVAPORADOR
+CONDENSADOR COMPRESOR LADO`.split(/\s+/).map((w) => palabraPlana(w)));
+const firma = (nombre) => {
+    const ws = plano(nombre).split(' ').filter(Boolean).map(palabraPlana);
+    if (!ws.length || /\d/.test(ws[0]) || MARCAS.has(ws[0]) || ws.slice(0, 3).includes('O')) return null;
+    const de = [];
+    for (const w of ws.slice(1)) {
+        if (/\d/.test(w) || MARCAS.has(w) || MARCAS_AL_INICIO.has(w) || MODELO.has(w)) break;
+        if (PARA_QUE.has(w) && !de.includes(w)) de.push(w);
+    }
+    const eje = EJES.map((par) => par.filter((p) => ws.includes(p))).map((x) => (x.length === 1 ? x[0] : null));
+    const lado = LADOS.filter((p) => ws.includes(p));
+    // "con aire" / "sin rotula": lo que trae o no trae ("con/sin" no dice)
+    const con = new Set();
+    const sin = new Set();
+    ws.forEach((w, i) => {
+        if ((w !== 'CON' && w !== 'SIN') || ws[i + 1] === 'SIN' || ws[i - 1] === 'CON') return;
+        const que = ws[i + 1] === 'A' && ws[i + 2] === 'A' ? 'AIRE' : ws[i + 1];
+        if (que && !/\d/.test(que)) (w === 'CON' ? con : sin).add(que);
+    });
+    return { pieza: ws[0], de, eje, lado: lado.length === 1 ? lado[0] : null, con, sin };
+};
+
+/**
+ * Si una foto de Optimo ("Bomba de agua con polea 16VAL") es de la misma pieza que una de DAPESA ya con su nombre de
+ * la tienda ("Bomba agua Nissan Sentra B17"): misma pieza, y para las que no se distinguen solas, el mismo "de que".
+ * En la duda, no: un producto sin foto es mejor que uno con la foto de otra pieza.
+ */
+export const mismaPieza = (nombreDapesa, nombreOptimo) => {
+    const a = firma(nombreDapesa);
+    const b = firma(nombreOptimo);
+    if (!a || !b || a.pieza !== b.pieza) return false;
+    if (a.eje.some((e, i) => e && b.eje[i] && e !== b.eje[i])) return false;
+    if ([...a.con].some((w) => b.sin.has(w)) || [...a.sin].some((w) => b.con.has(w))) return false;
+    if (PIEZA_SOLA.has(a.pieza)) return true;
+    // el mismo "para que", completo: "kit de distribucion" no es "kit de distribucion con bomba de agua"
+    return a.de.length > 0 && a.de.length === b.de.length && a.de.every((w, i) => w === b.de[i]);
+};
+
+/** Si las dos dicen el mismo lado (o alguna no lo dice): para preferir la foto del lado correcto. */
+export const mismoLado = (nombreDapesa, nombreOptimo) => {
+    const a = firma(nombreDapesa)?.lado;
+    const b = firma(nombreOptimo)?.lado;
+    return !a || !b || a === b;
 };
