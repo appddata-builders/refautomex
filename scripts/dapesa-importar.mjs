@@ -49,7 +49,7 @@ import { gunzipSync } from 'node:zlib';
 
 import { precioTienda, sinIva, utilidadDe } from '../src/app/lib/precios-tienda.mjs';
 import { CATEGORIAS_TIENDA, GRUPOS_EN_INGLES } from '../src/app/lib/categorias-tienda.mjs';
-import { clasificarDapesa, fotoCompatible, plano, vehiculosDapesa } from '../src/app/lib/dapesa.mjs';
+import { clasificarDapesa, fotoCompatible, nombreDapesa, plano, vehiculosDapesa } from '../src/app/lib/dapesa.mjs';
 import { marcaCanonica, modeloCanonico, vehiculosDe } from '../src/app/lib/vehiculos.js';
 
 const require = createRequire(import.meta.url);
@@ -123,12 +123,13 @@ const leerFotosOptimo = () => {
 };
 const esDeOptimo = (ruta) => ruta.startsWith('productos/optimo/');
 
-/** "BOMBA AGUA TSURU 92-17" + "KNADIAN" -> hasta 100 caracteres con la marca al final. */
-const descripcionDe = (p) => {
-    const marca = ` ${p.fabricante}`;
-    const texto = p.descripcion.includes(p.fabricante) ? p.descripcion : `${p.descripcion}${marca}`;
-    if (texto.length <= 100) return texto;
-    return `${p.descripcion.slice(0, 100 - marca.length).trim()}${marca}`;
+/** "BOMBA AGUA TSURU 92-17" + "KNADIAN" -> "Bomba agua Nissan Tsuru 92-17 Knadian" (nombreDapesa), hasta 100 caracteres. */
+const descripcionDe = (p, clase) => {
+    const { nombre } = nombreDapesa({ descripcion: p.descripcion, linea: p.linea, fabricante: p.fabricante, sku: p.sku, clase });
+    const marca = p.fabricante.split(' ').map((w) => (w.length <= 3 ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(' ');
+    if (plano(nombre).includes(plano(p.fabricante))) return nombre.slice(0, 100);
+    const texto = `${nombre} ${marca}`;
+    return texto.length <= 100 ? texto : `${nombre.slice(0, 99 - marca.length).trim()} ${marca}`;
 };
 
 const abreviatura = (fabricante) => plano(fabricante).replace(/ /g, '').slice(0, 12);
@@ -295,7 +296,7 @@ const planear = async (db, lista, fotoDe) => {
         const primero = autos[0];
         const fila = {
             num_parte: parte,
-            descripcion: descripcionDe(p),
+            descripcion: descripcionDe(p, clase),
             fabricante: p.fabricante,
             idgrupo: grupoDe.get(clase.slug) ?? 0,
             categoria: pedirCategoria(clase.subcategoria),

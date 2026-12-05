@@ -847,3 +847,673 @@ export const vehiculosDapesa = (descripcion) => {
     });
     return hallados;
 };
+
+/* ----------------------------------------------------------- nombres --- */
+
+/*
+ * El nombre de la tienda para una pieza de DAPESA. La descripcion viene en mayusculas, abreviada y con signos
+ * ("GM.JGO.CORONA Y PINON 8.6 2001=40127813") y queda "Juego corona y piñón GM 8.6 2001": la pieza primero, las
+ * abreviaturas escritas (las dudosas se leen con la linea: CB en "CABLES PARA BUJIAS" son cables de bujia), marcas y
+ * modelos con su nombre y lo demas en minusculas. Lo que no se conoce queda como viene.
+ */
+
+// "CLAVE CLAVE|texto|genero": las claves son palabras planas (sin puntos ni acentos).
+const tabla = (texto) => new Map(texto.trim().split('\n').flatMap((renglon) => {
+    const [claves, ...valor] = renglon.trim().split('|');
+    return claves.trim().split(/\s+/).map((c) => [c, valor.map((v) => v.trim())]);
+}));
+
+// Piezas (sustantivos) y su genero: el de la primera manda en los adjetivos.
+const PIEZAS = tabla(`
+AMORT AMORTIG AMOR AMORTIGUADOR|amortiguador|m
+AMORTIGUADORES|amortiguadores|m
+ANI ANIL ANILL ANILLOS|anillos|m
+ANILLO|anillo|m
+ARAN ARANDELA|arandela|f
+ARANDELAS|arandelas|f
+ARB ARBOL|árbol|m
+ARBOLES|árboles|m
+BALATA|balata|f
+BALATAS|balatas|f
+BAL BALERO|balero|m
+BALEROS|baleros|m
+BALANCIN|balancín|m
+BALANCINES|balancines|m
+BAND BANDA|banda|f
+BANDAS|bandas|f
+BARRA|barra|f
+BASE|base|f
+BIELA|biela|f
+BIEL BIELETA|bieleta|f
+BIRLO|birlo|m
+BIRLOS|birlos|m
+BOB BOBINA|bobina|f
+BOM BOMB BOMBA|bomba|f
+BOMBAS|bombas|f
+BOTA|bota|f
+BRAZO|brazo|m
+BRIDA|brida|f
+BUJE|buje|m
+BUJES|bujes|m
+BUJ BUJIA|bujía|f
+BUJIAS|bujías|f
+BULB BULBO|bulbo|m
+CABLE|cable|m
+CABLES|cables|m
+CABEZA|cabeza|f
+CADEN CADENA|cadena|f
+CAJA CJA|caja|f
+CALIP CALIPER|caliper|m
+CAMISA|camisa|f
+CAPUCHON|capuchón|m
+CARC CARCASA|carcasa|f
+CARDAN|cardán|m
+CHIC CHICOTE|chicote|m
+CIL CILINDRO|cilindro|m
+CMF|cilindro maestro de freno|m
+COJ COJIN COJINETE|cojinete|m
+COJINETES|cojinetes|m
+COLL COLLARIN|collarín|m
+CONEC CONECTOR|conector|m
+CONEXION|conexión|f
+CONEXIONES|conexiones|f
+CONJ CONJUNTO|conjunto|m
+COPLE|cople|m
+CORONA|corona|f
+CRUC CRUCETA|cruceta|f
+CUBREPOLVO|cubrepolvo|m
+CUERPO|cuerpo|m
+DEP DEPOSITO|depósito|m
+DISC DISCO|disco|m
+DV|disco ventilado|m
+ENGR ENGRANE|engrane|m
+ENS ENSAM ENSAMBLE|ensamble|m
+ESPIGA|espiga|f
+ESTAB ESTB ESTABILIZADOR|estabilizador|m
+FARO|faro|m
+FIL FILT FILTRO|filtro|m
+FLECHA|flecha|f
+FLOTADOR|flotador|m
+FOCO|foco|m
+GOMA|goma|f
+GOMAS|gomas|f
+GUIA|guía|f
+HORQ HOR HORQUILLA|horquilla|f
+IMPULSOR|impulsor|m
+INY INYEC INYECT INYECTOR|inyector|m
+INTERRUPTOR|interruptor|m
+JG JGO JUEG JUEGO|juego|m
+JGOS|juegos|m
+JTA JUNT JUNTA|junta|f
+JUNTAS|juntas|f
+KT KIT|kit|m
+LAINA|laina|f
+MANG MANGUERA|manguera|f
+MANGUERAS|mangueras|f
+MANGO|mango|m
+MAZA MZA MASA|maza|f
+METALES|metales|m
+MODULO|módulo|m
+MOTOV MOTOVENTILADOR|motoventilador|m
+MUELLE|muelle|m
+PAL PALANCA|palanca|f
+PERNO|perno|m
+PIS PIST PISTON|pistón|m
+PISTONES|pistones|m
+PLATO|plato|m
+PLUMA|pluma|f
+POL POLEA|polea|f
+POLEAS|poleas|f
+PUNTERIAS|punterías|f
+REG REGULADOR|regulador|m
+RELEV RELEVADOR|relevador|m
+REP RP RPTO REPT REPTO REPUESTO|repuesto|m
+RESORTE|resorte|m
+RESORTES|resortes|m
+RET RETEN|retén|m
+RETENES|retenes|m
+ROD RODAM RODAMIENTO|rodamiento|m
+ROT ROTULA|rótula|f
+ROTOR|rotor|m
+SELL SELLO|sello|m
+SELLOS|sellos|m
+SEMIEJE|semieje|m
+SEN SENS SENSOR|sensor|m
+SOP SOPORTE|soporte|m
+SOCKET|socket|m
+TAM TAMB TAMBOR|tambor|m
+TAP TAPON|tapón|m
+TAPA|tapa|f
+TENS TENSOR|tensor|m
+TENSORES|tensores|m
+TERM TERMINAL|terminal|f
+TERMOSTATO|termostato|m
+TOMA|toma|f
+TOPE|tope|m
+TORN TORNILLO|tornillo|m
+TUBO|tubo|m
+TUERCA|tuerca|f
+VALV VALVULA|válvula|f
+VALVULAS|válvulas|f
+VAR VARILLA|varilla|f
+VENTILADOR|ventilador|m
+YUGO|yugo|m
+RADIADOR|radiador|m
+STRUT|amortiguador strut|m
+TRIPODE|trípode|m
+INTR|interruptor|m
+TORRETA|torreta|f
+CONO|cono|m
+CARTER|cárter|m
+CARB CARBUR CARBURADOR|carburador|m
+TAZA|taza|f
+BOLSA|bolsa|f
+LLAVE|llave|f
+GATO|gato|m
+SOLEN SOLENOIDE|solenoide|m
+SWITCH|switch|m
+FACIA|facia|f
+SELEC SELECTOR|selector|m
+ROSCA|rosca|f
+BALATAFD|balata de disco|f
+BALATAFT|balata de tambor|f
+TERMOST|termostato|m
+VELOCIMETRO|velocímetro|m
+CHAP CHAPA|chapa|f
+ENFRIADOR|enfriador|m
+MANOMETRO|manómetro|m
+INSERTO|inserto|m
+ELEVADOR|elevador|m
+ACOPLAMIENTO|acoplamiento|m
+ABRAZ ABRAZADERA|abrazadera|f
+CRUCETAS|crucetas|f
+CODO|codo|m
+VENT|ventilador|m
+`);
+
+// Adjetivos: masculino|femenino (uno solo si no cambia).
+const ADJETIVOS = tabla(`
+DEL DELANT DELANTERO DELANTERA|delantero|delantera
+TRAS TRA TR TRASERO TRASERA|trasero|trasera
+IZQ IZ IZQUIERDO IZQUIERDA|izquierdo|izquierda
+DER DERECHO DERECHA|derecho|derecha
+SUP SUPERIOR|superior
+INF INFER INFERIOR|inferior
+EXT EXTER EXTERIOR|exterior
+INT INTERIOR|interior
+HID HIDR HCO HIDRAULICO HIDRAULICA|hidráulico|hidráulica
+ELEC ELECT ELECTRICO ELECTRICA|eléctrico|eléctrica
+MEC MECANICO MECANICA|mecánico|mecánica
+AUT AUTOM AUTOMATICO AUTOMATICA|automático|automática
+AUTOMATICOS|automáticos|automáticas
+COMP COMPLETO COMPLETA|completo|completa
+COMPLETOS|completos|completas
+MOLDEADO MOLDEADA|moldeado|moldeada
+UNIV UNIVERSAL|universal
+STD ESTANDAR|estándar
+DOB DOBLE|doble
+CER CERAMICO CERAMICA|cerámico|cerámica
+SEM SEMIMETALICO SEMIMETALICA|semimetálico|semimetálica
+VENTILADO VENTILADA|ventilado|ventilada
+CHICO CHICA|chico|chica
+GDE GRANDE|grande
+AUX AUXILIAR|auxiliar
+PRINCIPAL|principal
+LATERAL|lateral
+CENTRAL|central
+LARGO LARGA|largo|larga
+CORTO CORTA|corto|corta
+RECTO RECTA|recto|recta
+REFORZ REFORZADO REFORZADA|reforzado|reforzada
+FRON FRONT FRONTAL|frontal
+MAESTRO MTRO|maestro|maestra
+ESCLAVO|esclavo|esclava
+LOCO LOCA|loco|loca
+DENT DENTADO DENTADA|dentado|dentada
+ENROSC ENROSCABLE|enroscable
+MANUAL|manual
+ALTO ALTA|alto|alta
+MEDIO MEDIA|medio|media
+RIGIDO RIGIDA|rígido|rígida
+DELAN|delantero|delantera
+FIJO FIJA|fijo|fija
+POST POSTERIOR|posterior
+ACOND|acondicionado|acondicionado
+`);
+
+// Palabras que no son pieza: como se escriben.
+const PALABRAS = tabla(`
+DE|de
+Y|y
+O|o
+CON|con
+SIN|sin
+PARA|para
+POR|por
+EN|en
+LA|la
+EL|el
+LOS|los
+LAS|las
+AIRE AIR|aire
+AG AGU AGUA|agua
+ACE ACEI ACEIT ACEITE|aceite
+GAS GASOL GASOLINA|gasolina
+DIES DIESEL|diésel
+COMB COMBUST COMBUSTIBLE|combustible
+REFRIG REFRI REFR REFRIGERANTE|refrigerante
+ANT ANTIC ANTICONG ANTICONGELANTE|anticongelante
+FREN FRNO FRENO|freno
+FRENOS|frenos
+CLT CLUT CLUTCH|clutch
+EMB EMBRAGUE|embrague
+DIR DIREC DIRECC DIRECCION|dirección
+TRANS TRANSM TRAN TRANSMISION|transmisión
+DIST DISTRIB DISTRIBUCION|distribución
+ADM ADMISION|admisión
+ESCAPE|escape
+CIG CIGUENAL|cigüeñal
+LEV LEVAS|levas
+POS POSICION|posición
+OXG OXI OXIG OXIGENO|oxígeno
+TEMP TEM TEMPERATURA|temperatura
+PRES PRESION|presión
+VEL VELOC VELOCIDADES|velocidades
+ACEL ACELERADOR|acelerador
+ENC ENCENDIDO|encendido
+IGNICION|ignición
+MARCHA|marcha
+ALT ALTERNADOR|alternador
+RD RDA RUEDA|rueda
+BANC BANCADA|bancada
+MULT MULTIPLE|múltiple
+CABINA|cabina
+CAJUELA|cajuela
+COFRE|cofre
+PTA PUERTA|puerta
+MANO|mano
+PIN PINON|piñón
+CREM CREMALL CREMALLERA|cremallera
+EJE|eje
+RIN|rin
+TIEMPO|tiempo
+MOT MOTOR|motor
+SIL SILIC SILICON|silicón
+ALUMINIO|aluminio
+LATON|latón
+BRONCE|bronce
+FIERRO|fierro
+NYLON|nylon
+PLAST PLASTICO|plástico
+METAL|metal
+TODOS|todos
+TODAS|todas
+MODELOS|modelos
+VARIOS|varios
+PZ PZA PZAS PIEZAS|pzas.
+PIEZA|pieza
+PULG|pulg.
+LTS|L
+CIL CYL|cil.
+SERIE|serie
+TIPO|tipo
+ABS|ABS
+SUSP SUSPENSION|suspensión
+SATELITE|satélite
+PLANETARIOS|planetarios
+SEGURO|seguro
+SEGUROS|seguros
+NEGRO|negro
+CROMO CROM|cromo
+VALVULAS|válvulas
+CAMION|camión
+CAMIONES|camiones
+CAMIONETA|camioneta
+DIFERENCIAL DIF|diferencial
+ACCESORIOS|accesorios
+TURBO|turbo
+LIMPIAPARABRISAS|limpiaparabrisas
+REPARACION|reparación
+ALUM|aluminio
+PUNT|punterías
+MICRO|micro
+POLVO|polvo
+CUBRE CUBR|cubre
+CONT CONTROL|control
+CMTA CAMTA|camioneta
+PICKUP|pick-up
+NEUTRAL|neutral
+SERP SERPENTIN|serpentina
+CURVA|curva
+BLOCK|block
+LIMP|limpiaparabrisas
+DISTR|distribución
+TRAC|tracción
+HALOGENO|halógeno
+LAPIZ|lápiz
+SIMILAR|similar
+ACC ACCE ACCES|accesorios
+TURBOCARG|turbocargador
+CARATULA|carátula
+INOX|inoxidable
+TORS TORSION|torsión
+ESTAC|estacionamiento
+UNO|uno
+UNA|una
+DOS|dos
+TRES|tres
+CUATRO|cuatro
+`);
+
+// Como empieza DAPESA (o nombra en medio) cada marca. Las de la segunda tabla solo cuentan como primera palabra.
+const MARCAS = tabla(`
+GM|GM
+GMC|GMC
+VW VOLKS VOLKSWAGEN|VW
+NISS NIS NISSAN|Nissan
+DATSUN|Datsun
+CHRYS CHRY CHR CHRS CHRYSLER|Chrysler
+CHEV CHEVR CHEVROLET|Chevrolet
+DODGE DODG DOD DGE|Dodge
+FORD|Ford
+TOY TOYO TOYOT TOYOTA|Toyota
+HOND HONDA|Honda
+HYUN HYUND HYUNDAI|Hyundai
+MITS MITSU MITSUB MITSUBIS MITSUBISHI|Mitsubishi
+MAZD MAZDA|Mazda
+RENAULT|Renault
+PEUG PEUGEOT|Peugeot
+SUZUKI|Suzuki
+BMW|BMW
+AUDI|Audi
+FIAT|Fiat
+SEAT|SEAT
+KIA|Kia
+JEEP|Jeep
+BUICK|Buick
+PONTIAC PONT|Pontiac
+CADILLAC CADILL|Cadillac
+ISUZU|Isuzu
+VOLVO|Volvo
+SUBARU|Subaru
+ACURA ACUR|Acura
+INFINITI|Infiniti
+LINCOLN|Lincoln
+MERCURY|Mercury
+LEXUS|Lexus
+JAGUAR|Jaguar
+PORSCHE PORS|Porsche
+SAAB|Saab
+OPEL|Opel
+DINA|Dina
+KENWORTH KENW|Kenworth
+INTERNATIONAL INTERNAT|International
+FREIGHTLINER|Freightliner
+CUMMINS CUMM|Cummins
+CATERPILLAR|Caterpillar
+PERKINS|Perkins
+NAVISTAR|Navistar
+SCANIA|Scania
+HINO|Hino
+MACK|Mack
+CHIREY|Chirey
+MINI|Mini
+SATURN|Saturn
+OLDSMOBILE OLDS|Oldsmobile
+MERCEDES MERCED MBENZ|Mercedes-Benz
+MITSUBI|Mitsubishi
+DAEWOO|Daewoo
+LAND|Land
+ROVER|Rover
+SCAN|Scania
+JOHN|John
+DEERE|Deere
+FREIGH FREIG|Freightliner
+HYND|Hyundai
+`);
+const MARCAS_AL_INICIO = tabla(`
+MB|Mercedes-Benz
+CAD|Cadillac
+REN|Renault
+HON|Honda
+MIT|Mitsubishi
+MAZ|Mazda
+SUZ|Suzuki
+TOY|Toyota
+FD|Ford
+LR|Land Rover
+HYU HYN|Hyundai
+CAT|Caterpillar
+`);
+// Modelos que tambien son palabra ("Escape") y no estan en MODELOS.
+const MODELOS_EXTRA = ['Escape', 'Edge', 'Lobo', 'Explorer', 'Expedition', 'Excursion', 'Tornado', 'Super Duty', 'Sport', 'City', 'Fit', 'Pilot', 'Sierra', 'Express'];
+const EXTRA = new Set(MODELOS_EXTRA.map(plano));
+// cada palabra de un modelo ("Grand", "Cherokee"); "CR-V" no deja "V" suelta
+const MODELO = new Map([...Object.values(MODELOS).flat(), ...MODELOS_EXTRA].flatMap((m) => m.split(' ')
+    .map((x) => [plano(x).replace(/ /g, ''), x]).filter(([k]) => k.length >= 3)));
+
+// Abreviaturas que dependen de la linea o de la palabra de al lado: [linea, patron, texto].
+const CONTEXTO = [
+    [/CABLE|BUJIA/, /\b(CB|CAB|C)( BUJ\w*)?\b/g, 'cables de bujía'],
+    [null, /\bCAB BUJ\w*\b/g, 'cables de bujía'],
+    [null, /\bCIL (MT|MTO|MTRO|MAESTRO)\b/g, 'cilindro maestro'],
+    [null, /^G M\b/g, 'GM'],
+    [null, /\bVAL CON AIRE\b/g, 'válvula de control de aire'],
+    [null, /\bCIL ESCL?\b/g, 'cilindro esclavo'],
+    [null, /\bCIL (RDA|RD|RUEDA)\b/g, 'cilindro de rueda'],
+    [/ROTOR|DISCO|TAMBOR/, /\bROT\b/g, 'rotor'],
+    [/BALATA|FRENO|PASTILLA|ZAPATA/, /\bBAL\b/g, 'balata'],
+    [/BALATA|ZAPATA/, /\bB\b(?= TAM)/g, 'balata'],
+    [/BANDA/, /\bB\b/g, 'banda'],
+    [null, /\b(RP|REP) CREM\w* PIN\w*\b/g, 'repuesto de cremallera y piñón'],
+    [/CADENA/, /\b(KT|KIT) CAD\w*\b/g, 'kit de cadena de distribución'],
+    [/CADENA/, /\bCAD\b/g, 'cadena'],
+    [null, /\bFILT? CAB\b/g, 'filtro de cabina'],
+    [/CABINA/, /\bCAB\b/g, 'cabina'],
+    [null, /\b(JTA|JUNT\w*) CAB\w*\b/g, 'junta de cabeza'],
+    [/CABEZA/, /\bCAB\b/g, 'cabeza'],
+    [null, /\bMET BANC\w*\b/g, 'metales de bancada'],
+    [null, /\bMET BIEL\w*\b/g, 'metales de biela'],
+    [/METAL|COJINETE/, /\bMET\b/g, 'metales'],
+    [/TERMOSTATO/, /\bTERM\b/g, 'termostato'],
+    [null, /\bCARC REF\w*\b/g, 'carcasa de refrigerante'],
+    [/MANGUERA/, /\bM\b(?= (SUP|INF))/g, 'manguera'],
+    [/MANGUERA/, /\bMOLD\b/g, 'moldeada'],
+    [null, /\bMOLD\b/g, 'moldura'],
+    [null, /\bDESV\b/g, 'desvío'],
+    [/IMPULSOR/, /\bIMP\b/g, 'impulsor'],
+    [/INTERRUPTOR/, /\bINTER\b/g, 'interruptor'],
+    [null, /\bINTER\b/g, 'interior'],
+    [null, /\bENC ELEC\w*\b/g, 'encendido electrónico'],
+    [null, /\bE E\b/g, 'encendido electrónico'],
+    [null, /\bMOD (BOMB\w*|BOM)\b/g, 'módulo de bomba'],
+    [null, /\bMOD CONT\w*\b/g, 'módulo de control'],
+    [/BOMBA|MODULO|ENCENDIDO|IGNICION|ECM/, /\bMOD\b/g, 'módulo'],
+    [null, /\bMOD\b/g, 'mod.'],
+    [null, /\bREG\w* VOLT\w*\b/g, 'regulador de voltaje'],
+    [null, /\bTENS\w* ACC\b/g, 'tensor de accesorios'],
+    [/EMPAQUE/, /\bEMP\b/g, 'empaque'],
+    [/EMPUJE/, /\bEMP\b/g, 'empuje'],
+    [/VALVULA/, /\bESC\b/g, 'escape'],
+    [/CAMISA/, /\bCAM\b/g, 'camisa'],
+    [null, /\bFREN\w* MAN\b/g, 'freno de mano'],
+    [/CALIPER|FRENO|PARTES AUTOMOTRICES/, /\bCAL\b/g, 'caliper'],
+    [null, /\bAGUA CAL\b/g, 'agua de calefacción'],
+    [null, /\bJGO SEG\b/g, 'juego de seguros'],
+    [null, /\bP UP\b/g, 'pick-up'],
+    [null, /\bPICK UP\b/g, 'pick-up'],
+    [null, /\bAA\b/g, 'A/A'],
+    [null, /\bC MTRO\b/g, 'cilindro maestro'],
+    [null, /\bCM FREN\w*\b/g, 'cilindro maestro de freno'],
+    [null, /\bJ CAB\b/g, 'junta de cabeza'],
+    [/CABLE|BUJIA/, /\bJ CABLES?\b/g, 'juego de cables de bujía'],
+    [null, /\bL RUEDA\b/g, 'lado rueda'],
+    [null, /\bL CAJA\b/g, 'lado caja'],
+    [null, /\bF AIRE\b/g, 'filtro de aire'],
+    [null, /\b(\d+) CIL\b/g, '$1 cil.'],
+    [null, /^C R\b/g, 'cilindro de rueda'],
+    [null, /\bIZQ?([/-])DER?\b/g, 'IZQ$1DER'],
+    [/ROTOR|DISCO/, /\bDISC VENT\b|\bVENT\b/g, 'ventilado'],
+    [null, /\bBAL (?=DOB|DOBLE)/g, 'balero '],
+];
+
+const conAcento = (palabra) => palabra.replace(/(c|s)ion(es)?$/, (_, c, es) => (es ? `${c}iones` : `${c}ión`));
+
+// "FILTROS DE ACEITE" -> "filtro de aceite": cada palabra antes del primer "de"/"para".
+const singular = (texto) => {
+    let antes = true;
+    return texto.split(' ').map((p) => {
+        if (/^(de|para|y|o|del|con|sin)$/i.test(p)) antes = antes && !/^(de|para|del|con|sin)$/i.test(p);
+        if (!antes || p.length < 4) return p;
+        if (/ces$/i.test(p)) return p.slice(0, -3) + 'z';
+        if (/iones$/i.test(p)) return p.slice(0, -5) + 'ión';
+        if (/(on|in|an)es$/i.test(p)) return p.slice(0, -4) + { on: 'ón', in: 'ín', an: 'án' }[p.slice(-4, -2).toLowerCase()];
+        if (/[rlndj]es$/i.test(p)) return p.slice(0, -2);
+        if (/[aeiou]s$/i.test(p) || /[^aeious]s$/i.test(p)) return p.slice(0, -1);
+        return p;
+    }).join(' ');
+};
+
+// El tipo de pieza cuando la descripcion no lo dice: la subcategoria en singular.
+const TIPO = {
+    'Tensores y poleas': 'Tensor o polea', 'Metales y cojinetes': 'Metales', 'Calipers y repuestos': 'Caliper o repuesto',
+    'Bobinas y módulos': 'Bobina o módulo', 'Interruptores y relevadores': 'Interruptor o relevador',
+    'Marchas y alternadores': 'Marcha o alternador', 'Válvulas y guías': 'Válvula o guía', 'Inyección y carburación': 'Pieza de inyección',
+    'Bulbos y sensores de temperatura': 'Sensor de temperatura', 'Gomas y topes': 'Goma o tope', 'Resortes y bolsas de aire': 'Resorte',
+    'Cuartos, micas y luces': 'Luz', 'Brazos y gomas': 'Brazo o goma', 'Cardanes y soportes': 'Cardán o soporte',
+    'Engranes y sincronizadores': 'Engrane o sincronizador', 'Tornillería y sujetadores': 'Tornillería', 'Químicos y lubricantes': 'Químico',
+    'Cables y terminales': 'Cable o terminal', 'Punterías y balancines': 'Puntería o balancín', 'Semiejes y flechas de mando': 'Semieje',
+    'Colisión e interiores': 'Pieza de carrocería', 'Plumas limpiaparabrisas': 'Pluma limpiaparabrisas', 'Varios': '', 'Servicio pesado': '',
+    'Hidráulica': 'Pieza hidráulica', 'Anillos': 'Anillos', 'Herramientas': 'Herramienta', 'Diferencial': 'Diferencial',
+    'Control de emisiones': 'Pieza de control de emisiones', 'Transmisión automática': 'Pieza de transmisión automática',
+    'Chicotes varios': 'Chicote', 'Partes de motor': 'Pieza de motor', 'Partes eléctricas': 'Pieza eléctrica',
+    'Partes de suspensión': 'Pieza de suspensión', 'Partes de clutch': 'Pieza de clutch', 'Accesorios de cabina': 'Accesorio de cabina',
+    'Fan clutch': 'Fan clutch', 'Aromatizantes': 'Aromatizante', 'Claxon': 'Claxon',
+};
+const tipoDe = (subcategoria) => TIPO[subcategoria] ?? singular(subcategoria ?? '');
+
+const titulo = (p) => (p.length <= 3 || /\d/.test(p) ? p : p.charAt(0) + p.slice(1).toLowerCase());
+// Palabras en espanol que no estan en las tablas: en minusculas; lo demas (modelos, nombres) con mayuscula inicial.
+const ESPANOL = /(CION|SION|ADO|ADA|IDO|IDA|ERO|ERA|ORA|ADOR|MIENTO|ILLA|ILLO|ETA|ETE|ICO|ICA|ANTE|ENTE|OSO|OSA|ULA|ULO|IVO|IVA|AJE|URA|ES|OS|AS)$/;
+// genero de una pieza ya escrita ("cables de bujía" -> cables: m)
+const GENERO = new Map([...PIEZAS.values()].map(([texto, g]) => [texto.split(' ')[0], g]));
+const CONECTORES = /^(de|y|o|con|sin|para|por|en|del)$/;
+const SIGLAS = new Set(['DOHC', 'SOHC', 'MPFI', 'EPDM', 'BULK', 'HVAC', 'OBDII']);
+
+/**
+ * { nombre, refs } de una pieza de DAPESA. `clase` es la de clasificarDapesa; `refs`, los numeros que la descripcion
+ * daba despues de "=" (otros numeros de la misma pieza).
+ */
+export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '', clase }) => {
+    const refs = [];
+    let d = String(descripcion ?? '').toUpperCase().trim();
+    if (/^".*"$/.test(d)) d = d.slice(1, -1).replace(/""/g, '"');
+    d = d.replace(/"{2,}/g, '"')
+        .replace(/=\s*([A-Z0-9][A-Z0-9\-/]*(?:\s+\d[A-Z0-9\-/]*)*)/g, (_, ref) => {
+            refs.push(ref);
+            return ' ';
+        })
+        .replace(/=/g, ' ')
+        .replace(/\bC\/S\b/g, ' CON/SIN ')
+        .replace(/\b([CSP])\/(?=[A-Z])/g, (_, l) => ` ${{ C: 'CON', S: 'SIN', P: 'PARA' }[l]} `)
+        .replace(/\bK\/(?=[A-Z])/g, ' KIT ')
+        .replace(/[–—]/g, '-')
+        .replace(/[*!¿?[\];>→_'`´|~^{}\\]/g, ' ')
+        .replace(/#(?!\d)/g, ' ')
+        .replace(/([A-Z]\d)\.(\d{2}-\d{2})/g, '$1 $2')
+        .replace(/(?<!\d)\.|\.(?!\d)/g, ' ')
+        .replace(/[,:]/g, ' , ')
+        .replace(/(\d)LTS?\b/g, '$1L')
+        .replace(/(\d)(PULG|PZAS|PZA|PZ)\b/g, '$1 $2')
+        .replace(/\b([A-ZÑ]{4,})(\d)/g, (m, letras, n) => (letras.length >= 5 || MODELO.has(letras) || PIEZAS.has(letras) || PALABRAS.has(letras) ? `${letras} ${n}` : m));
+    // plano() quita los signos: los que se quedan pasan como palabras que no existen
+    d = plano(d.replace(/,/g, ' QZCQ ').replace(/"/g, ' QZIQ ').replace(/\//g, ' QZBQ ').replace(/-/g, ' QZGQ ').replace(/\./g, ' QZPQ '))
+        .replace(/ ?QZPQ ?/g, '.').replace(/ ?QZBQ ?/g, '/').replace(/ ?QZGQ ?/g, '-').replace(/ ?QZIQ/g, '"').replace(/ ?QZCQ/g, ',')
+        .replace(/\s+/g, ' ').trim();
+    const lin = plano(linea);
+    for (const [enLinea, patron, texto] of CONTEXTO) if (!enLinea || enLinea.test(lin)) d = d.replace(patron, texto);
+
+    // palabra por palabra; las partes de "IZQ/DER" o "SEMIEJE-JTA" se leen por separado
+    const marcas = [];
+    let genero = null;
+    const palabras = d.split(' ').filter(Boolean).map((tok, i) => {
+        const partes = tok.split(/([/-])/);
+        const leidas = partes.map((p) => {
+            if (p === '/' || p === '-' || !p) return { t: p };
+            if (/[a-záéíóúñ]/.test(p)) return GENERO.has(p) ? { t: p, pieza: true, g: GENERO.get(p) } : { t: p, palabra: true };
+            if (/^\d{2,4}$/.test(p) && partes.length === 3 && partes[1] === '-' && !partes[2]) return { t: `${p} en adelante`, codigo: true };
+            if (/\d/.test(p)) return { t: p, codigo: true };
+            const marca = MARCAS.get(p) ?? (i === 0 ? MARCAS_AL_INICIO.get(p) : null);
+            if (i > 0 && EXTRA.has(p)) return { t: MODELO.get(p), modelo: true };
+            if (marca && (i < 2 || !PIEZAS.has(p))) return { t: marca[0], marca: true };
+            if (PIEZAS.has(p)) {
+                const [texto, g] = PIEZAS.get(p);
+                return { t: texto, pieza: true, g };
+            }
+            if (ADJETIVOS.has(p)) return { t: p, adj: ADJETIVOS.get(p), orig: p };
+            if (PALABRAS.has(p)) return { t: PALABRAS.get(p)[0], palabra: true };
+            if (MODELO.has(p)) return { t: MODELO.get(p), modelo: true };
+            if (p.length <= 3 || SIGLAS.has(p)) return { t: p };
+            if (ESPANOL.test(p)) return { t: conAcento(p.toLowerCase()), palabra: true, posible: true, g: /A$/.test(p) ? 'f' : 'm' };
+            return { t: titulo(p), nombre: true };
+        });
+        return leidas.length === 1 ? leidas[0] : { t: leidas.map((l) => l.t).join(''), partes: leidas, pieza: leidas.some((l) => l.pieza), adj: leidas.find((l) => l.adj)?.adj, codigo: leidas.some((l) => l.codigo) };
+    });
+    for (const p of palabras) {
+        if (!genero && (p.pieza || p.posible)) genero = p.g ?? p.partes?.find((x) => x.g)?.g ?? 'm';
+    }
+    const adjetivo = (a) => (genero === 'f' && a[1] ? a[1] : a[0]);
+    palabras.forEach((p, i) => {
+        if (p.partes) p.t = p.partes.map((x) => (x.adj ? adjetivo(x.adj) : x.t)).join('');
+        // "SOPORTE DEL MOTOR": del, no delantero
+        else if (p.orig === 'DEL' && (palabras[i + 1]?.pieza || palabras[i + 1]?.palabra) && !CONECTORES.test(palabras[i + 1].t)) {
+            p.t = 'del';
+            delete p.adj;
+            p.palabra = true;
+        } else if (p.adj) p.t = adjetivo(p.adj);
+    });
+    // "SB-4981 NISS ROT SUP": los codigos del principio van al final
+    let inicio = 0;
+    while (inicio < palabras.length - 1 && palabras[inicio].codigo) inicio++;
+    if (inicio && palabras.slice(inicio).some((p) => p.pieza)) palabras.push(...palabras.splice(0, inicio));
+
+    // "GM Pistón gasolina Malibu" -> "Pistón gasolina GM Malibu": la marca despues de lo que dice que pieza es
+    let lista = palabras;
+    let n = 0;
+    while (n < lista.length && lista[n].marca) n++;
+    if (n && (lista[n]?.pieza || lista[n]?.posible || (lista[n]?.palabra && !CONECTORES.test(lista[n].t)))) {
+        let fin = n;
+        while (fin < lista.length && (lista[fin].pieza || lista[fin].adj || lista[fin].palabra) && !lista[fin].marca) fin++;
+        while (fin > n + 1 && CONECTORES.test(lista[fin - 1].t)) fin--;
+        lista = [...lista.slice(n, fin), ...lista.slice(0, n), ...lista.slice(fin)];
+    }
+    lista = lista.filter((p, i) => !(p.marca && lista[i - 1]?.marca && plano(lista[i - 1].t) === plano(p.t)));
+    const sinRepetir = (texto) => texto.split(' ').filter((w, i, ws) => !i || plano(w) !== plano(ws[i - 1])).join(' ');
+    let nombre = lista.map((p) => p.t).join(' ')
+        .replace(/ ,/g, ',').replace(/,+/g, ',').replace(/^[,\s-]+|[,\s-]+$/g, '').replace(/\s+/g, ' ');
+
+    // Sin pieza al principio (una marca, un modelo o un codigo): el tipo de la subcategoria
+    const primera = lista.find((p) => p.t && p.t !== ',');
+    const generica = !lista.some((p) => p.codigo || p.marca || p.modelo) && lista.length <= 3;
+    if (generica) {
+        // "POLEAS" en la linea "POLEA LOCA Y TENSORA": la linea dice mas
+        const conocida = (p) => PIEZAS.has(p) || PALABRAS.has(p) || ADJETIVOS.has(p) || (p.length > 3 && ESPANOL.test(p));
+        const deLinea = lin && !GENERICAS.some(([patron]) => patron.test(lin)) && lin.split(' ').length <= 5 && lin.split(' ').every(conocida)
+            && plano(singular(lin.split(' ')[0].toLowerCase())) === plano(singular(nombre.split(' ')[0].toLowerCase()));
+        const fem = PIEZAS.get(lin.split(' ')[0])?.[1] === 'f';
+        const escrita = (p) => (PIEZAS.get(p)?.[0] ?? PALABRAS.get(p)?.[0] ?? ADJETIVOS.get(p)?.[fem ? 1 : 0] ?? ADJETIVOS.get(p)?.[0] ?? conAcento(p.toLowerCase()));
+        let base = deLinea ? lin.split(' ').map(escrita).join(' ') : nombre;
+        if (plano(base) === plano(fabricante)) base = tipoDe(clase?.subcategoria);
+        nombre = [singular(base), fabricante.split(' ').map(titulo).join(' '), sku].filter(Boolean).join(' ');
+    } else if (primera && !primera.pieza && !primera.adj && !primera.posible) {
+        // "Aire Mitsubishi" (filtro de aire), "Ford Windstar" (filtro de aceite): el tipo de la subcategoria
+        const tipo = tipoDe(clase?.subcategoria);
+        const cabeza = plano(tipo).split(' ')[0].slice(0, 5);
+        if (tipo && cabeza.length >= 3 && !plano(nombre).split(' ').some((w) => w.startsWith(cabeza))) nombre = `${tipo.toLowerCase()} ${nombre}`;
+    }
+    nombre = sinRepetir(nombre);
+    // dos palabras ("Kit Toyota") no distinguen la pieza: la marca y el numero
+    if (!generica && nombre.split(' ').length <= 2) nombre = [nombre, fabricante.split(' ').map(titulo).join(' '), sku].filter(Boolean).join(' ');
+    nombre = nombre.charAt(0).toUpperCase() + nombre.slice(1);
+    return { nombre, refs };
+};
