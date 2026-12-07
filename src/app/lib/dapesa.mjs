@@ -146,8 +146,9 @@ const POR_DESCRIPCION = [
 
     r('\\bSENSOR\\w* .*\\b(OXIGENO|O2|LAMBDA)\\b|\\bSONDA LAMBDA', 'electrico', 'Sensores de oxígeno'),
     r('\\b(SENSOR|SENS|BULBO|MAF|MAP|TPS)\\b', 'electrico', 'Sensores'),
-    r('\\bCABLES?\\b.*\\bBUJ', 'electrico', 'Cables de bujía'),
-    r('\\bBUJ\\w*\\b', 'electrico', 'Bujías'),
+    r('\\b(CABLES?|CAB)\\b.*\\bBUJ|\\bC BUJ\\b', 'electrico', 'Cables de bujía'),
+    r('\\bBUJIAS?\\b|\\bBUJ (CHAMP\\w*|IRID\\w*|PLAT\\w*|COBRE|COP|NGK|DENSO|DOB\\w*|INCAN\\w*)\\b', 'electrico', 'Bujías'),
+    r('\\bBUJ\\b', 'suspension', 'Bujes'),
     r('\\b(BOBINA|MODULO)', 'electrico', 'Bobinas y módulos'),
     r('\\b(MARCHA|ARRANQUE|IMPULSOR|ALTERNADOR|REGULADOR)\\b', 'electrico', 'Marchas y alternadores'),
     r('\\b(DISTRIBUIDOR|TAPA DISTRIB|ROTOR DISTRIB|PLATINO|CONDENSADOR)', 'electrico', 'Distribuidores'),
@@ -856,13 +857,13 @@ const tabla = (texto) => new Map(texto.trim().split('\n').flatMap((renglon) => {
 
 // Piezas (sustantivos) y su genero: el de la primera manda en los adjetivos.
 const PIEZAS = tabla(`
-AMORT AMORTIG AMOR AMORTIGUADOR|amortiguador|m
+AMORT AMORTIG AMOR AMOTR AMORTIGUADOR|amortiguador|m
 AMORTIGUADORES|amortiguadores|m
 ANI ANIL ANILL ANILLOS|anillos|m
 ANILLO|anillo|m
-ARAN ARANDELA|arandela|f
+ARAN ARAND ARANDELA|arandela|f
 ARANDELAS|arandelas|f
-ARB ARBOL|árbol|m
+ARB ARBO ARBOL|árbol|m
 ARBOLES|árboles|m
 BALATA|balata|f
 BALATAS|balatas|f
@@ -877,50 +878,53 @@ BASE|base|f
 BIELA|biela|f
 BIEL BIELETA|bieleta|f
 BIRLO|birlo|m
-BIRLOS|birlos|m
+BIR BIRLOS|birlos|m
 BOB BOBINA|bobina|f
 BOM BOMB BOMBA|bomba|f
 BOMBAS|bombas|f
 BOTA|bota|f
-BRAZO|brazo|m
+BZO BRAZO|brazo|m
+ALT ALTER ALTERNADOR|alternador|m
+ARO|aro|m
+AROS|aros|m
 BRIDA|brida|f
 BUJE|buje|m
 BUJES|bujes|m
 BUJ BUJIA|bujía|f
 BUJIAS|bujías|f
-BULB BULBO|bulbo|m
+BUL BULB BULBO|bulbo|m
 CABLE|cable|m
-CABLES|cables|m
+CABL CABLES|cables|m
 CABEZA|cabeza|f
 CADEN CADENA|cadena|f
 CAJA CJA|caja|f
 CALIP CALIPER|caliper|m
 CAMISA|camisa|f
-CAPUCHON|capuchón|m
+CAPU CAPUCHON|capuchón|m
 CARC CARCASA|carcasa|f
 CARDAN|cardán|m
 CHIC CHICOTE|chicote|m
 CIL CILINDRO|cilindro|m
 CMF|cilindro maestro de freno|m
-COJ COJIN COJINETE|cojinete|m
+COJ COJIN COJINE COJINETE|cojinete|m
 COJINETES|cojinetes|m
 COLL COLLARIN|collarín|m
-CONEC CONECTOR|conector|m
+CONEC CONECT CONECTOR|conector|m
 CONEXION|conexión|f
 CONEXIONES|conexiones|f
 CONJ CONJUNTO|conjunto|m
 COPLE|cople|m
 CORONA|corona|f
 CRUC CRUCETA|cruceta|f
-CUBREPOLVO|cubrepolvo|m
-CUERPO|cuerpo|m
+CUBREP CUBREPOLVO|cubrepolvo|m
+CUER CUERP CUERPO|cuerpo|m
 DEP DEPOSITO|depósito|m
 DISC DISCO|disco|m
 DV|disco ventilado|m
-ENGR ENGRANE|engrane|m
+ENG ENGR ENGRANE|engrane|m
 ENS ENSAM ENSAMBLE|ensamble|m
 ESPIGA|espiga|f
-ESTAB ESTB ESTABILIZADOR|estabilizador|m
+ESTAB ESTB ESTABI ESTABIL ESTABILIZADOR|estabilizador|m
 FARO|faro|m
 FIL FILT FILTRO|filtro|m
 FLECHA|flecha|f
@@ -935,28 +939,28 @@ INY INYEC INYECT INYECTOR|inyector|m
 INTERRUPTOR|interruptor|m
 JG JGO JUEG JUEGO|juego|m
 JGOS|juegos|m
-JTA JUNT JUNTA|junta|f
+JTA JUN JUNT JUNTA|junta|f
 JUNTAS|juntas|f
 KT KIT|kit|m
-LAINA|laina|f
+LAI LAINA|laina|f
 MANG MANGUERA|manguera|f
 MANGUERAS|mangueras|f
 MANGO|mango|m
 MAZA MZA MASA|maza|f
 METALES|metales|m
 MODULO|módulo|m
-MOTOV MOTOVENTILADOR|motoventilador|m
+MOTOV MOTOVENT MOTOVENTILADOR|motoventilador|m
 MUELLE|muelle|m
 PAL PALANCA|palanca|f
 PERNO|perno|m
 PIS PIST PISTON|pistón|m
 PISTONES|pistones|m
 PLATO|plato|m
-PLUMA|pluma|f
+PLUM PLUMA|pluma|f
 POL POLEA|polea|f
 POLEAS|poleas|f
 PUNTERIAS|punterías|f
-REG REGULADOR|regulador|m
+REG REGUL REGULADOR|regulador|m
 RELEV RELEVADOR|relevador|m
 REP RP RPTO REPT REPTO REPUESTO|repuesto|m
 RESORTE|resorte|m
@@ -975,10 +979,10 @@ SOCKET|socket|m
 TAM TAMB TAMBOR|tambor|m
 TAP TAPON|tapón|m
 TAPA|tapa|f
-TENS TENSOR|tensor|m
+TEN TENS TENSOR|tensor|m
 TENSORES|tensores|m
 TERM TERMINAL|terminal|f
-TERMOSTATO|termostato|m
+TERMOS TERMOSTATO|termostato|m
 TOMA|toma|f
 TOPE|tope|m
 TORN TORNILLO|tornillo|m
@@ -989,21 +993,34 @@ VALVULAS|válvulas|f
 VAR VARILLA|varilla|f
 VENTILADOR|ventilador|m
 YUGO|yugo|m
-RADIADOR|radiador|m
+RAD RADIA RADIAD RADIADOR|radiador|m
 STRUT|amortiguador strut|m
 TRIPODE|trípode|m
 INTR|interruptor|m
 TORRETA|torreta|f
 CONO|cono|m
-CARTER|cárter|m
+CART CARTER|cárter|m
 CARB CARBUR CARBURADOR|carburador|m
 TAZA|taza|f
 BOLSA|bolsa|f
 LLAVE|llave|f
 GATO|gato|m
 SOLEN SOLENOIDE|solenoide|m
-SWITCH|switch|m
-FACIA|facia|f
+SWIT SWITCH|switch|m
+FACI FACIA|facia|f
+REJ REJILLA|rejilla|f
+PARR PARRILLA|parrilla|f
+BOCINA|bocina|f
+CLAXON|claxon|m
+BISAGRA|bisagra|f
+TOLVA|tolva|f
+ESPEJO|espejo|m
+SOQUET|soquet|m
+GUARDAPOLVO|guardapolvo|m
+BOOSTER|booster|m
+AJUSTADOR|ajustador|m
+SATELITE|satélite|m
+SATE SATELITES|satélites|m
 SELEC SELECTOR|selector|m
 ROSCA|rosca|f
 BALATAFD|balata de disco|f
@@ -1011,10 +1028,10 @@ BALATAFT|balata de tambor|f
 TERMOST|termostato|m
 VELOCIMETRO|velocímetro|m
 CHAP CHAPA|chapa|f
-ENFRIADOR|enfriador|m
+ENF ENFRIAD ENFRIADOR|enfriador|m
 MANOMETRO|manómetro|m
 INSERTO|inserto|m
-ELEVADOR|elevador|m
+ELEV ELEVADOR|elevador|m
 ACOPLAMIENTO|acoplamiento|m
 ABRAZ ABRAZADERA|abrazadera|f
 CRUCETAS|crucetas|f
@@ -1043,15 +1060,15 @@ MOLDEADO MOLDEADA|moldeado|moldeada
 UNIV UNIVERSAL|universal
 STD ESTANDAR|estándar
 DOB DOBLE|doble
-CER CERAMICO CERAMICA|cerámico|cerámica
+CER CERAM CERAMICO CERAMICA|cerámico|cerámica
 SEM SEMIMETALICO SEMIMETALICA|semimetálico|semimetálica
 VENTILADO VENTILADA|ventilado|ventilada
 CHICO CHICA|chico|chica
 GDE GRANDE|grande
 AUX AUXILIAR|auxiliar
-PRINCIPAL|principal
-LATERAL|lateral
-CENTRAL|central
+PRINC PRINCIPAL|principal
+LAT LATERAL|lateral
+CENT CENTRAL|central
 LARGO LARGA|largo|larga
 CORTO CORTA|corto|corta
 RECTO RECTA|recto|recta
@@ -1090,35 +1107,34 @@ LAS|las
 AIRE AIR|aire
 AG AGU AGUA|agua
 ACE ACEI ACEIT ACEITE|aceite
-GAS GASOL GASOLINA|gasolina
-DIES DIESEL|diésel
+GAS GASO GASOL GASOLINA|gasolina
+DIE DIES DIESEL|diésel
 COMB COMBUST COMBUSTIBLE|combustible
 REFRIG REFRI REFR REFRIGERANTE|refrigerante
 ANT ANTIC ANTICONG ANTICONGELANTE|anticongelante
-FREN FRNO FRENO|freno
+FRE FREN FRNO FRENO|freno
 FRENOS|frenos
 CLT CLUT CLUTCH|clutch
 EMB EMBR EMBRAG EMBRAGUE|embrague
 DIR DIREC DIRECC DIRECCION|dirección
-TRANS TRANSM TRAN TRANSMISION|transmisión
+TRANS TRANSM TRAN TRASM TRANSMISION|transmisión
 DIST DISTRIB DISTRIBUCION|distribución
 ADM ADMISION|admisión
 ESCAPE|escape
 CIG CIGUENAL|cigüeñal
 LEV LEVAS|levas
-POS POSICION|posición
+POS POSI POSIC POSICION|posición
 OXG OXI OXIG OXIGENO|oxígeno
 TEMP TEM TEMPERATURA|temperatura
 PRES PRESION|presión
 VEL VELOC VELOCIDADES|velocidades
-ACEL ACELERADOR|acelerador
+ACEL ACELER ACELERADOR|acelerador
 ENC ENCENDIDO|encendido
 IGNICION|ignición
 MARCHA|marcha
-ALT ALTERNADOR|alternador
 RD RDA RUED RUEDA|rueda
 BANC BANCADA|bancada
-MULT MULTIPLE|múltiple
+MUL MULT MULTIPLE|múltiple
 CABINA|cabina
 CAJUELA|cajuela
 COFRE|cofre
@@ -1128,7 +1144,7 @@ PIN PINON|piñón
 CREM CREMALL CREMALLERA|cremallera
 EJE|eje
 RIN|rin
-TIEMPO|tiempo
+TPO TIEMPO|tiempo
 MOT MOTOR|motor
 SIL SILIC SILICON|silicón
 ALUMINIO|aluminio
@@ -1138,7 +1154,7 @@ FIERRO|fierro
 NYLON|nylon
 PLAST PLASTICO|plástico
 METAL|metal
-TODOS|todos
+TOD TODOS|todos
 TODAS|todas
 MODELOS|modelos
 VARIOS|varios
@@ -1147,13 +1163,13 @@ PIEZA|pieza
 PULG|pulg.
 LTS|L
 CIL CYL|cil.
-SERIE|serie
+SER SERIE|serie
 TIPO|tipo
 ABS|ABS
 SUSP SUSPENSION|suspensión
 SATELITE|satélite
 PLANETARIOS|planetarios
-SEGURO|seguro
+SEG SEGURO|seguro
 SEGUROS|seguros
 NEGRO|negro
 CROMO CROM|cromo
@@ -1163,7 +1179,7 @@ CAMIONES|camiones
 CAMIONETA|camioneta
 DIFERENCIAL DIF|diferencial
 ACCESORIOS|accesorios
-TURBO|turbo
+TUR TURB TURBO|turbo
 LIMPIAPARABRISAS|limpiaparabrisas
 REPARACION|reparación
 ALUM|aluminio
@@ -1204,7 +1220,7 @@ GMC|GMC
 VW VOLKS VOLKSWAGEN|VW
 NISS NIS NISSAN|Nissan
 DATSUN|Datsun
-CHRYS CHRY CHR CHRS CHRYSLER|Chrysler
+CHRYS CHRY CHR CHRS CHRYSL CRHY CHRYSLER|Chrysler
 CHEV CHEVR CHEVROLET|Chevrolet
 DODGE DODG DOD DGE|Dodge
 FORD|Ford
@@ -1213,9 +1229,9 @@ HOND HONDA|Honda
 HYUN HYUND HYUNDAI|Hyundai
 MITS MITSU MITSUB MITSUBIS MITSUBISHI|Mitsubishi
 MAZD MAZDA|Mazda
-RENAULT|Renault
+RENAU RENAULT|Renault
 PEUG PEUGEOT|Peugeot
-SUZUKI|Suzuki
+SUZU SUZUKI|Suzuki
 BMW|BMW
 AUDI|Audi
 FIAT|Fiat
@@ -1224,14 +1240,14 @@ KIA|Kia
 JEEP|Jeep
 BUICK|Buick
 PONTIAC PONT|Pontiac
-CADILLAC CADILL|Cadillac
+CADIL CADILL CADILLAC|Cadillac
 ISUZU|Isuzu
 VOLVO|Volvo
 SUBARU|Subaru
 ACURA ACUR|Acura
-INFINITI|Infiniti
-LINCOLN|Lincoln
-MERCURY|Mercury
+INFIN INFINITI|Infiniti
+LINC LINCOLN|Lincoln
+MERC MERCURY|Mercury
 LEXUS|Lexus
 JAGUAR|Jaguar
 PORSCHE PORS|Porsche
@@ -1239,12 +1255,12 @@ SAAB|Saab
 OPEL|Opel
 DINA|Dina
 KENWORTH KENW|Kenworth
-INTERNATIONAL INTERNAT|International
+INTERN INTERNAT INTERNATIONAL|International
 FREIGHTLINER|Freightliner
 CUMMINS CUMM|Cummins
-CATERPILLAR|Caterpillar
-PERKINS|Perkins
-NAVISTAR|Navistar
+CATERP CATERPILLAR|Caterpillar
+PERK PERKINS|Perkins
+NAVIS NAVISTAR|Navistar
 SCANIA|Scania
 HINO|Hino
 MACK|Mack
@@ -1256,12 +1272,37 @@ MERCEDES MERCED MBENZ|Mercedes-Benz
 MITSUBI|Mitsubishi
 DAEWOO|Daewoo
 LAND|Land
-ROVER|Rover
+ROV ROVER|Rover
 SCAN|Scania
 JOHN|John
 DEERE|Deere
-FREIGH FREIG|Freightliner
+FREIGH FREIG FREIGHT FREIGHTL FREIGTL FREGHT|Freightliner
 HYND|Hyundai
+BENZ|Mercedes-Benz
+MOTORS|Motors
+COOPER|Cooper
+ALFA|Alfa
+ROMEO|Romeo
+MG|MG
+JAC|JAC
+BAIC|BAIC
+FAW|FAW
+CHANGAN|Changan
+TESLA|Tesla
+PETERB PETERBILT|Peterbilt
+IVECO|Iveco
+HUMMER|Hummer
+SMART|Smart
+DAIHATSU|Daihatsu
+AMC|AMC
+VAM|VAM
+FAMSA|Famsa
+DETROIT|Detroit
+HENDR HENDRICKSON|Hendrickson
+JDEERE|John Deere
+BYD|BYD
+FOTON|Foton
+SCION|Scion
 `);
 const MARCAS_AL_INICIO = tabla(`
 MB|Mercedes-Benz
@@ -1274,8 +1315,22 @@ SUZ|Suzuki
 TOY|Toyota
 FD|Ford
 LR|Land Rover
-HYU HYN|Hyundai
+HY HYU HYN|Hyundai
 CAT|Caterpillar
+CASE|Case
+MAN|MAN
+RAM|RAM
+KW|Kenworth
+JD|John Deere
+MF|Massey Ferguson
+NAV|Navistar
+VOL|Volvo
+SUB|Subaru
+GEO|Geo
+GENERAL|General
+NH|New Holland
+SAT|Saturn
+WESTERN|Western
 `);
 // Modelos que tambien son palabra ("Escape") y no estan en MODELOS.
 const MODELOS_EXTRA = ['Escape', 'Edge', 'Lobo', 'Explorer', 'Expedition', 'Excursion', 'Tornado', 'Super Duty', 'Sport', 'City', 'Fit', 'Pilot', 'Sierra', 'Express'];
@@ -1288,11 +1343,18 @@ const MODELO = new Map([...Object.values(MODELOS).flat(), ...MODELOS_EXTRA].flat
 const CONTEXTO = [
     [/CABLE|BUJIA/, /\b(CB|CAB|C)( BUJ\w*)?\b/g, 'cables de bujía'],
     [null, /\bCAB BUJ\w*\b/g, 'cables de bujía'],
-    // BUJ es buje, no bujia, junto a lo que sostiene ("BUJ.ARB.LEVAS", "JGO.BUJ.BARRA") o en una linea de bujes
+    // BUJ abreviado es buje ("BUJ.ARB.LEVAS", "JGO.BUJ.BARRA", "HORQ C/BUJ", "BUJ-ROT"); bujia solo en una linea
+    // de bujias, en cables ("CAB.BUJ") o con lo que dice de una bujia (incandescente, platino, iridio, Champion)
+    [null, /\bC BUJ\b/g, 'cables de bujía'],
+    [null, /\bBUJ INCAN\w*\b/g, 'bujía incandescente'],
+    [/BUJIA/, /\bBUJ\b/g, 'bujía'],
+    [null, /\bBUJ (?=(CHAMP\w*|IRID\w*|PLAT\w*|COBRE|COP|NGK|DENSO|DOB\w*)\b)/g, 'bujía '],
+    [null, /\b(JGO|JG|JUEGO|CONJ|KIT) BUJ\b/g, '$1 de bujes'],
+    [null, /\bBUJ (HOR|HQ)\b/g, 'buje de horquilla'],
     [null, /\bBUJ (ARB\w* |A )?(DE )?LEV\w*\b|\bBUJ ARB\w*\b/g, 'buje de árbol de levas'],
     [null, /\bBUJ (P|PARA) (CB|CAB\w*)\b/g, 'buje para cabeza'],
     [null, /\bBUJ (?=((FR|DEL|TRAS|INF|SUP) )?(HORQ\w*|BARRA|BARR|BAR|SUSP\w*|EST\w*|TIR\w*|DEF\w*|AMORT\w*|MUELLE|PALANCA|DIR\w*|MAZA|MANGO|BRAZO|BIEL\w*|TERM\w*)\b)/g, 'buje '],
-    [/BUJE/, /\bBUJ\b/g, 'buje'],
+    [null, /\bBUJ\b/g, 'buje'],
     // la linea dice que pieza es cuando la descripcion solo trae numero y motor ("1404 M GM CHEV. 366")
     [/BUJES? (DE|PARA) ARBOL DE LEVAS/, /^(?!.*\b(BUJ|buje))/, 'buje de árbol de levas '],
     [/BUJES DE BIELA/, /^(?!.*\b(BUJ|buje))/, 'buje de biela '],
@@ -1322,10 +1384,71 @@ const CONTEXTO = [
     [/AMORTIGUADOR/, /\bGAS\b/g, 'de gas'],
     [null, /\b(\d+) VAL\b/g, '$1V'],
     [null, /\bVAR EST\w*\b/g, 'varilla estabilizadora'],
-    [null, /\bLIMPIA ?PARAB\w*\b/g, 'limpiaparabrisas'],
+    [null, /\bLIMP?(IA)?(DOR)? ?PARAB\w*\b/g, 'limpiaparabrisas'],
     [/BALATA|FRENO|PASTILLA|ZAPATA/, /\bD Y T\b/g, 'delantera y trasera'],
     [null, /\bCIL (MT|MTO|MTRO|MAESTRO)\b/g, 'cilindro maestro'],
-    [null, /^G M\b/g, 'GM'],
+    [null, /\bG M\b/g, 'GM'],
+    [null, /\bV W\b/g, 'VW'],
+    [null, /\bM B(ENZ)?\b/g, 'MERCEDES'],
+    // EST: estabilizador junto a tornillo, barra, varilla o goma; con freno, de estacionamiento
+    [null, /\bTOR EST\b/g, 'TORN ESTAB'],
+    [null, /\bFRENO EST\w*\b/g, 'freno de estacionamiento'],
+    [null, /\b(BARRA|BARR|BAR|B) EST\w*\b/g, 'barra estabilizadora'],
+    [null, /\b(TORN\w*) EST\b/g, '$1 ESTAB'],
+    [null, /\b(GOMA\w*|HULE\w*|LIGA|buje|bujes) EST\w*\b/g, '$1 de estabilizador'],
+    // SOL: disco solido, valvula solenoide, estado solido; una polea solida
+    [null, /\b(DISCO?|DISC|ROTOR) SOL\b/g, '$1 sólido'],
+    [null, /\bVALV? SOL\b/g, 'válvula solenoide'],
+    [null, /\bEDO SOL\b/g, 'estado sólido'],
+    [/POLEA|TENSOR/, /\bSOL\b/g, 'sólida'],
+    [null, /\b(POL\w*) ALT SOL\b/g, '$1 ALT sólida'],
+    // REF junto a lo del enfriamiento: refrigerante
+    [null, /\b(TERM|TERMOSTATO|TOMA|DEP|DEPOSITO|DESV|TUBO|TEMP|BOMBA|CARC|MANG|SENS|SEN) REF\b/g, '$1 REFR'],
+    [null, /\bDOBLE CAB\b/g, 'doble cabina'],
+    [null, /\bL\/(CAJA|CJA)\b/g, 'lado caja'],
+    [null, /\bL\/(RUEDA|RDA|RD)\b/g, 'lado rueda'],
+    [null, /\bCUBR\w* (?=lado )/g, 'cubrepolvo '],
+    [/CUBREPOLVO/, /\bCUBR\b/g, 'cubrepolvo'],
+    // COP: coil-on-plug en bobinas y copper en bujias; cople solo junto a la bomba o el agua
+    [null, /\bCOP (?=(BOMB\w*|BOM|AGUA|AG|TOMA|MANG\w*)\b)/g, 'cople '],
+    // FLOT: flotador solo junto a la bomba ("BOMBA GAS C/FLOT"); en un brazo o un buje es otra cosa
+    [null, /\b(BOMB\w*|BOM|CON|SIN|MODULO|MOD) FLOT\b/g, '$1 flotador'],
+    [null, /\bJUN (?=(L|lado) )/g, 'junta homocinética '],
+    [null, /\bVOL (?=(DOBLE|DOB|BIMASA|MOTOR|MOT)\b)/g, 'volante '],
+    [null, /\bGM ROLET\b/g, 'CHEVROLET'],
+    [null, /\bMERC BENZ\b/g, 'MERCEDES'],
+    [null, /\bMASSEY F\b/g, 'Massey-Ferguson'],
+    [null, /\bREN (?=(CLIO|MEGANE|KANGOO|LOGAN|SANDERO|SCALA|STEPWAY|DUSTER|KWID|FLUENCE|KOLEOS|TWINGO|MASTER|TRAFIC|R5|R18)\b)/g, 'RENAULT '],
+    [null, /\bDHOC\b/g, 'DOHC'],
+    [/BALATA|FRENO|ZAPATA/, /\b(TAMB\w*|TAM) T\b/g, '$1 TRAS'],
+    [null, /\bB AGUA\b/g, 'BOMBA AGUA'],
+    [null, /\bTOM\/AGUA\b/g, 'TOMA AGUA'],
+    [null, /\bMANG\w* (FN|FRN)\b/g, 'MANG FRENO'],
+    [/MANGUERA/, /^M (?=MOLD)/g, 'MANG '],
+    [null, /\b(JTA|JUNTA|JUNT|JUN) M\b/g, '$1 MULT'],
+    [null, /\bC (RDA|RUEDA|RD)\b/g, 'cilindro de rueda'],
+    [null, /\bCUBRE POLV\w*\b/g, 'cubrepolvo'],
+    [null, /\bTOR (?=ESTAB\w*)/g, 'TORN '],
+    [null, /\b(TEN\w*|TENSOR) CAD\b/g, '$1 CADENA'],
+    [null, /\b(TRANS|TRANSM|TRAN|TRASM|TRANSMISION) EST\w*\b/g, '$1 estándar'],
+    [null, /\bCIL\w* MARC\b/g, 'cilindro de marcha'],
+    [null, /\bR F D\b/g, 'repuesto de freno de disco'],
+    [null, /\bJGO-COMP\w*\b/g, 'JGO COMP'],
+    [/COFRE/, /\bCOBRE\b/g, 'cofre'],
+    // AJUST: ajustador en frenos ("AJUST.P/BALATA"); en lo demas puede ser ajustable
+    [null, /\bAJUST\b(?=.*\b(BAL\w*|BALATA|FRENO|FREN)\b)/g, 'AJUSTADOR'],
+    [null, /\bMAN (?=(PUERTA|PTA|INT|EXT|CAJUELA|COFRE)\b)/g, 'manija '],
+    [null, /\bSEMI EJE\b/g, 'SEMIEJE'],
+    [null, /\bEST (?=\d)/g, 'estrías '],
+    [null, /\b(FILTRO|FIL|F) A\b/g, 'FILTRO AIRE'],
+    [null, /\bFARO D NIEBLA\b/g, 'faro de niebla'],
+    [null, /\b(S|SIN|C|CON) F NIEBLA\b/g, '$1 faro de niebla'],
+    [null, /^NH (?=.*\bNEW HOLLAND\b)/g, ''],
+    [null, /\bNEW HOLLAND\b/g, 'New-Holland'],
+    [null, /\bSOL (?=(MARCHA|MAR|ARRANQUE|ARR)\b)/g, 'solenoide de '],
+    [null, /\bC FLOT\b/g, 'con flotador'],
+    [null, /\b(PLUMA|PLUM) LIM\b/g, 'pluma limpiaparabrisas'],
+    [null, /\b(\d+)(A|DA|RA|TA) GEN\b/g, '$1$2 generación'],
     [null, /\bVAL CON AIRE\b/g, 'válvula de control de aire'],
     [null, /\bCIL ESCL?\b/g, 'cilindro esclavo'],
     [null, /\b(CIL|CILINDRO) (DE )?(RDA|RD|RUED|RUEDA)\b/g, 'cilindro de rueda'],
@@ -1398,8 +1521,8 @@ const singular = (texto) => {
         if (/ces$/i.test(p)) return p.slice(0, -3) + 'z';
         if (/iones$/i.test(p)) return p.slice(0, -5) + 'ión';
         if (/(on|in|an)es$/i.test(p)) return p.slice(0, -4) + { on: 'ón', in: 'ín', an: 'án' }[p.slice(-4, -2).toLowerCase()];
-        // "bujes" es buje (no "buj"): solo r, l, n, d piden quitar "es"
-        if (/[rlnd]es$/i.test(p)) return p.slice(0, -2);
+        // "motores" es motor; "bujes" buje y "cables" cable (no "buj", "cabl")
+        if (/[aeiou][rlnd]es$/i.test(p)) return p.slice(0, -2);
         if (/[aeiou]s$/i.test(p) || /[^aeious]s$/i.test(p)) return p.slice(0, -1);
         return p;
     }).join(' ');
@@ -1446,7 +1569,9 @@ export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '
             return ' ';
         })
         .replace(/=/g, ' ')
+        .replace(/\bC\/POLVO\b/g, ' CUBREPOLVO ')
         .replace(/\bC\/S\b/g, ' CON/SIN ')
+        .replace(/(\d)([CSP])\/(?=[A-Z])/g, '$1 $2/')
         .replace(/\b([CSP])\/(?=[A-Z])/g, (_, l) => ` ${{ C: 'CON', S: 'SIN', P: 'PARA' }[l]} `)
         .replace(/\bK\/(?=[A-Z])/g, ' KIT ')
         .replace(/[–—]/g, '-')
@@ -1469,9 +1594,11 @@ export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '
     // palabra por palabra; las partes de "IZQ/DER" o "SEMIEJE-JTA" se leen por separado
     const marcas = [];
     let genero = null;
-    const palabras = d.split(' ').filter(Boolean).map((tok, i) => {
+    const tokens = d.split(' ').filter(Boolean);
+    const primeraPalabra = Math.max(0, tokens.findIndex((t) => !/\d/.test(t)));
+    const palabras = tokens.map((tok, i) => {
         const codigo = /^([A-Z]{2,4})-\d+[A-Z]?$/.exec(tok);
-        if (codigo && (PIEZAS.has(codigo[1]) || PALABRAS.has(codigo[1])) && !MARCAS.has(codigo[1])) return { t: tok, codigo: true };
+        if (codigo && (PIEZAS.has(codigo[1]) || PALABRAS.has(codigo[1]) || ADJETIVOS.has(codigo[1])) && !MARCAS.has(codigo[1])) return { t: tok, codigo: true };
         const partes = tok.split(/([/-])/);
         const leidas = partes.map((p) => {
             if (p === '/' || p === '-' || !p) return { t: p };
@@ -1482,7 +1609,7 @@ export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '
             }
             if (/^\d{2,4}$/.test(p) && partes.length === 3 && partes[1] === '-' && !partes[2]) return { t: `${p} en adelante`, codigo: true };
             if (/\d/.test(p)) return { t: p, codigo: true };
-            const marca = MARCAS.get(p) ?? (i === 0 ? MARCAS_AL_INICIO.get(p) : null);
+            const marca = MARCAS.get(p) ?? (i === primeraPalabra ? MARCAS_AL_INICIO.get(p) : null);
             if (i > 0 && EXTRA.has(p)) return { t: MODELO.get(p), modelo: true };
             if (marca && (i < 2 || !PIEZAS.has(p))) return { t: marca[0], marca: true };
             if (PIEZAS.has(p)) {
