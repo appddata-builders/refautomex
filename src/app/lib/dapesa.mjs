@@ -27,6 +27,10 @@ const r = (patron, slug, sub) => [new RegExp(patron), slug, sub];
 
 /* Por descripcion: que pieza es. Tambien decide en las lineas genericas. */
 const POR_DESCRIPCION = [
+    // Un buje es buje aunque diga de que pieza: los del motor (levas, biela, cabeza) y los de suspension.
+    r('\\bBUJ(E|ES)?\\b (DE |P |PARA |A )?(ARB\\w*|LEV\\w*|BIELA|BIEL|CB|CAB\\w*)\\b', 'motor', 'Metales y cojinetes'),
+    r('\\bBUJES?\\b', 'suspension', 'Bujes'),
+    r('\\bBUJ\\b (DE |P |PARA )?((FR|DEL|TRAS|INF|SUP) )?(HORQ\\w*|BARRA|BARR|BAR|SUSP\\w*|EST\\w*|TIR\\w*|DEF\\w*|AMORT\\w*|MUELLE|PALANCA|DIR\\w*|MAZA|MANGO|BRAZO|TERM\\w*)', 'suspension', 'Bujes'),
     // Abreviaturas de DAPESA: "CIL.MTRO.", "CIL.ESC.CLT.", "TERM.", "ESTAB.", "REP.CALIP.".
     r('\\bCIL\\w*\\b.*\\b(ESC|EMB\\w*|CLT|CLUTCH)\\b', 'clutch', 'Bombas de clutch'),
     r('\\bCIL\\w* (MTRO|MT|MAESTRO)\\b|\\bMTRO\\b', 'frenos', 'Bombas de freno'),
@@ -48,7 +52,6 @@ const POR_DESCRIPCION = [
     r('\\bMANGOS?\\b', 'suspension', 'Mangos'),
     r('\\bRESORTES?\\b', 'suspension', 'Resortes y bolsas de aire'),
     r('\\bTOPES?\\b', 'suspension', 'Gomas y topes'),
-    r('\\bBUJES?\\b', 'suspension', 'Bujes'),
     r('\\b(CAJA|CREMALLERA|CREM)\\b.*\\bDIREC|\\bCREMALLERA\\b', 'direccion', 'Cajas de dirección'),
     r('\\bBOMBA\\w* (DE |P )?DIREC|\\bB DIR\\b', 'direccion', 'Bombas de dirección'),
     r('\\b(REP|REPUESTO|KIT REP\\w*)\\b.*\\bDIREC', 'direccion', 'Repuestos de dirección'),
@@ -189,7 +192,7 @@ const POR_LINEA = [
     r('^(HORQUILLA|HORQUILLAS$)', 'suspension', 'Horquillas'),
     r('^ROTULAS', 'suspension', 'Rótulas'),
     r('^(TORNILLO ESTABILIZADOR|TORNILLOS ESTABILIZADORES|GOMAS PARA BARRA ESTABILIZADORA|BARRAS TENSORAS)', 'suspension', 'Estabilizadores'),
-    r('^(BUJES|SP BUJES GRANADAS|BUJES DE SUSPENSION|POLIURETANO)', 'suspension', 'Bujes'),
+    r('^(BUJES(?! (DE|PARA) (ARBOL|BIELA))|SP BUJES GRANADAS|BUJES DE SUSPENSION|POLIURETANO)', 'suspension', 'Bujes'),
     r('^(GOMAS$|GOMAS PARA (AMORTIGUADOR|SUSPENSION|TIRANTES)|TOPES DE SUSPENSION|GOMAS TIRANTES|TIRANTES|SP SOPORTES PARA SUSPENSION|AUMENTOS DE RESORTES|COPLES Y GALLETAS|SP GOMAS)', 'suspension', 'Gomas y topes'),
     r('^(RESORTES|SP BOLSAS DE AIRE|BOLSAS DE AIRE)', 'suspension', 'Resortes y bolsas de aire'),
     r('^(BRAZOS?|TORNILLOS$)', 'suspension', 'Brazos y gomas'),
@@ -328,18 +331,6 @@ export const clasificarDapesa = ({ linea, descripcion }) => {
     if (generica) return { slug: generica[1], subcategoria: generica[2] };
     return { slug: 'accesorios', subcategoria: 'Varios' };
 };
-
-/* ------------------------------------------------------------- fotos --- */
-
-/**
- * Si la foto de una pieza de Optimo ({ category, subcategory }) sirve para la de DAPESA ({ slug, subcategoria }) con
- * el mismo numero (`llave`: plano y sin espacios). Los numeros cortos se repiten entre marcas (el tensor Gates 36086
- * y la equivalencia "36086" de un radiador): con menos de 8 caracteres la pieza tiene que ser de la misma categoria,
- * y con 5, de la misma subcategoria.
- */
-export const fotoCompatible = (llave, dapesa, optimo) =>
-    llave.length >= 8
-    || (dapesa.slug === optimo.category && (llave.length >= 6 || dapesa.subcategoria === optimo.subcategory));
 
 /* ------------------------------------------------------------- anios --- */
 
@@ -993,7 +984,7 @@ TOPE|tope|m
 TORN TORNILLO|tornillo|m
 TUBO|tubo|m
 TUERCA|tuerca|f
-VALV VALVULA|válvula|f
+VAL VALV VALVULA|válvula|f
 VALVULAS|válvulas|f
 VAR VARILLA|varilla|f
 VENTILADOR|ventilador|m
@@ -1107,7 +1098,7 @@ ANT ANTIC ANTICONG ANTICONGELANTE|anticongelante
 FREN FRNO FRENO|freno
 FRENOS|frenos
 CLT CLUT CLUTCH|clutch
-EMB EMBRAGUE|embrague
+EMB EMBR EMBRAG EMBRAGUE|embrague
 DIR DIREC DIRECC DIRECCION|dirección
 TRANS TRANSM TRAN TRANSMISION|transmisión
 DIST DISTRIB DISTRIBUCION|distribución
@@ -1125,7 +1116,7 @@ ENC ENCENDIDO|encendido
 IGNICION|ignición
 MARCHA|marcha
 ALT ALTERNADOR|alternador
-RD RDA RUEDA|rueda
+RD RDA RUED RUEDA|rueda
 BANC BANCADA|bancada
 MULT MULTIPLE|múltiple
 CABINA|cabina
@@ -1297,11 +1288,47 @@ const MODELO = new Map([...Object.values(MODELOS).flat(), ...MODELOS_EXTRA].flat
 const CONTEXTO = [
     [/CABLE|BUJIA/, /\b(CB|CAB|C)( BUJ\w*)?\b/g, 'cables de bujía'],
     [null, /\bCAB BUJ\w*\b/g, 'cables de bujía'],
+    // BUJ es buje, no bujia, junto a lo que sostiene ("BUJ.ARB.LEVAS", "JGO.BUJ.BARRA") o en una linea de bujes
+    [null, /\bBUJ (ARB\w* |A )?(DE )?LEV\w*\b|\bBUJ ARB\w*\b/g, 'buje de árbol de levas'],
+    [null, /\bBUJ (P|PARA) (CB|CAB\w*)\b/g, 'buje para cabeza'],
+    [null, /\bBUJ (?=((FR|DEL|TRAS|INF|SUP) )?(HORQ\w*|BARRA|BARR|BAR|SUSP\w*|EST\w*|TIR\w*|DEF\w*|AMORT\w*|MUELLE|PALANCA|DIR\w*|MAZA|MANGO|BRAZO|BIEL\w*|TERM\w*)\b)/g, 'buje '],
+    [/BUJE/, /\bBUJ\b/g, 'buje'],
+    // la linea dice que pieza es cuando la descripcion solo trae numero y motor ("1404 M GM CHEV. 366")
+    [/BUJES? (DE|PARA) ARBOL DE LEVAS/, /^(?!.*\b(BUJ|buje))/, 'buje de árbol de levas '],
+    [/BUJES DE BIELA/, /^(?!.*\b(BUJ|buje))/, 'buje de biela '],
+    [/IGNICION|ENCENDIDO|DISTRIBUIDOR/, /\bROT\b/g, 'rotor'],
+    [null, /^VAL (?=FIL)/g, ''],
+    [null, /\bSOP VAL VEL\b/g, 'soporte de velocidades'],
+    [/BIELA/, /\bBIEL\b/g, 'biela'],
+    // tapa (no tapon) de distribuidor en encendido; de distribucion (la del motor) en lo demas
+    [/DISTRIBUIDOR|IGNICION|ENCENDIDO/, /\bTAPA? DIST\w*\b/g, 'tapa de distribuidor'],
+    [null, /\bTAP DIST\w*\b/g, 'tapa de distribución'],
+    [null, /\bTAP VENT CART\w*\b/g, 'tapón de ventilación del cárter'],
+    [/TAPA/, /\bTAP\b/g, 'tapa'],
+    [null, /\bCUERP\w* ACE\w*\b/g, 'cuerpo de aceleración'],
+    [/ACELERADOR/, /\bACE\b/g, 'acelerador'],
+    [/ACELERACION/, /\bELE\b/g, 'electrónico'],
+    [/MOTOVENTILADOR/, /\bMOT\b/g, 'motoventilador'],
+    [null, /\bALT PRES\w*\b/g, 'alta presión'],
+    [null, /\bALT ENERG\w*\b/g, 'alta energía'],
+    [null, /\bCARB ACT\w*\b/g, 'carbón activado'],
+    [/CARBON/, /\bCARB\b/g, 'carbones'],
+    [null, /\bAG-CHEM\b/g, 'Ag-Chem'],
+    [null, /\b(SEN|SENS|SENSOR) VEL\w*\b/g, 'sensor de velocidad'],
+    [null, /\b(SEN|SENS) ROT CKP\b/g, 'sensor de posición del cigüeñal CKP'],
+    [null, /\bDIST ACC\b/g, 'de accesorios'],
+    // un amortiguador "GAS" es de gas, no de gasolina
+    [null, /\b(AMORT\w*|AMOR|AMR|STRUT)\b(.*?)\bGAS\b/g, '$1$2 de gas'],
+    [/AMORTIGUADOR/, /\bGAS\b/g, 'de gas'],
+    [null, /\b(\d+) VAL\b/g, '$1V'],
+    [null, /\bVAR EST\w*\b/g, 'varilla estabilizadora'],
+    [null, /\bLIMPIA ?PARAB\w*\b/g, 'limpiaparabrisas'],
+    [/BALATA|FRENO|PASTILLA|ZAPATA/, /\bD Y T\b/g, 'delantera y trasera'],
     [null, /\bCIL (MT|MTO|MTRO|MAESTRO)\b/g, 'cilindro maestro'],
     [null, /^G M\b/g, 'GM'],
     [null, /\bVAL CON AIRE\b/g, 'válvula de control de aire'],
     [null, /\bCIL ESCL?\b/g, 'cilindro esclavo'],
-    [null, /\bCIL (RDA|RD|RUEDA)\b/g, 'cilindro de rueda'],
+    [null, /\b(CIL|CILINDRO) (DE )?(RDA|RD|RUED|RUEDA)\b/g, 'cilindro de rueda'],
     [/ROTOR|DISCO|TAMBOR/, /\bROT\b/g, 'rotor'],
     [/BALATA|FRENO|PASTILLA|ZAPATA/, /\bBAL\b/g, 'balata'],
     [/BALATA|ZAPATA/, /\bB\b(?= TAM)/g, 'balata'],
@@ -1371,7 +1398,8 @@ const singular = (texto) => {
         if (/ces$/i.test(p)) return p.slice(0, -3) + 'z';
         if (/iones$/i.test(p)) return p.slice(0, -5) + 'ión';
         if (/(on|in|an)es$/i.test(p)) return p.slice(0, -4) + { on: 'ón', in: 'ín', an: 'án' }[p.slice(-4, -2).toLowerCase()];
-        if (/[rlndj]es$/i.test(p)) return p.slice(0, -2);
+        // "bujes" es buje (no "buj"): solo r, l, n, d piden quitar "es"
+        if (/[rlnd]es$/i.test(p)) return p.slice(0, -2);
         if (/[aeiou]s$/i.test(p) || /[^aeious]s$/i.test(p)) return p.slice(0, -1);
         return p;
     }).join(' ');
@@ -1426,13 +1454,14 @@ export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '
         .replace(/#(?!\d)/g, ' ')
         .replace(/([A-Z]\d)\.(\d{2}-\d{2})/g, '$1 $2')
         .replace(/(?<!\d)\.|\.(?!\d)/g, ' ')
+        .replace(/(\d):(\d)/g, '$1QZDQ$2')
         .replace(/[,:]/g, ' , ')
         .replace(/(\d)LTS?\b/g, '$1L')
         .replace(/(\d)(PULG|PZAS|PZA|PZ)\b/g, '$1 $2')
         .replace(/\b([A-ZÑ]{4,})(\d)/g, (m, letras, n) => (letras.length >= 5 || MODELO.has(letras) || PIEZAS.has(letras) || PALABRAS.has(letras) ? `${letras} ${n}` : m));
     // plano() quita los signos: los que se quedan pasan como palabras que no existen
     d = plano(d.replace(/,/g, ' QZCQ ').replace(/"/g, ' QZIQ ').replace(/\//g, ' QZBQ ').replace(/-/g, ' QZGQ ').replace(/\./g, ' QZPQ '))
-        .replace(/ ?QZPQ ?/g, '.').replace(/ ?QZBQ ?/g, '/').replace(/ ?QZGQ ?/g, '-').replace(/ ?QZIQ/g, '"').replace(/ ?QZCQ/g, ',')
+        .replace(/ ?QZPQ ?/g, '.').replace(/ ?QZBQ ?/g, '/').replace(/ ?QZGQ ?/g, '-').replace(/ ?QZIQ/g, '"').replace(/ ?QZCQ/g, ',').replace(/QZDQ/g, ':')
         .replace(/\s+/g, ' ').trim();
     const lin = plano(linea);
     for (const [enLinea, patron, texto] of CONTEXTO) if (!enLinea || enLinea.test(lin)) d = d.replace(patron, texto);
@@ -1441,6 +1470,8 @@ export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '
     const marcas = [];
     let genero = null;
     const palabras = d.split(' ').filter(Boolean).map((tok, i) => {
+        const codigo = /^([A-Z]{2,4})-\d+[A-Z]?$/.exec(tok);
+        if (codigo && (PIEZAS.has(codigo[1]) || PALABRAS.has(codigo[1])) && !MARCAS.has(codigo[1])) return { t: tok, codigo: true };
         const partes = tok.split(/([/-])/);
         const leidas = partes.map((p) => {
             if (p === '/' || p === '-' || !p) return { t: p };
@@ -1524,68 +1555,4 @@ export const nombreDapesa = ({ descripcion, linea = '', fabricante = '', sku = '
     if (!generica && nombre.split(' ').length <= 2) nombre = [nombre, fabricante.split(' ').map(titulo).join(' '), sku].filter(Boolean).join(' ');
     nombre = nombre.charAt(0).toUpperCase() + nombre.slice(1);
     return { nombre, refs };
-};
-
-/* -------------------------------------------------------- misma pieza --- */
-
-const palabraPlana = (w) => plano(singular(w.toLowerCase())).replace(/^(DELANTER|TRASER|IZQUIERD|DERECH)A$/, '$1O');
-// Piezas que el nombre solo ya dice cual es; las demas ("bomba", "filtro", "sensor", "polea", "kit"...) necesitan
-// de que: bomba de agua no es bomba de gasolina.
-const PIEZA_SOLA = new Set(`RADIADOR AMORTIGUADOR BALATA TERMINAL HORQUILLA ROTULA BIELETA MAZA ESPIGA CRUCETA BOBINA BUJIA
-INYECTOR TERMOSTATO MOTOVENTILADOR COLLARIN PISTON ANILLO ESTABILIZADOR SEMIEJE YUGO TAMBOR CALIPER CARBURADOR ALTERNADOR
-FARO CALAVERA ESPEJO FACIA MANIJA CUARTO TOLVA REJILLA PARRILLA MOLDURA SALPICADERA DEFENSA CLAXON FLOTADOR MUELLE
-RESORTE TOPE CHUMACERA TURBO`.split(/\s+/).map((w) => palabraPlana(w)));
-// Lo que nombra el lugar de la pieza: una superior no es una inferior (izquierda y derecha si son la misma pieza).
-const EJES = [['DELANTERO', 'TRASERO'], ['SUPERIOR', 'INFERIOR'], ['INTERIOR', 'EXTERIOR']];
-const LADOS = ['IZQUIERDO', 'DERECHO'];
-// Lo que dice para que es la pieza: "bomba de AGUA", "sensor de POSICION de CIGUENAL", "polea LOCA", "kit de DISTRIBUCION".
-const PARA_QUE = new Set(`AGUA ACEITE GASOLINA COMBUSTIBLE AIRE CABINA FRENO CLUTCH EMBRAGUE DIRECCION OXIGENO TEMPERATURA
-POSICION CIGUENAL LEVAS ARBOL DISTRIBUCION ALTERNADOR MOTOR TRANSMISION VELOCIDADES VELOCIDAD ACELERADOR COFRE CAJUELA MANO
-ESTACIONAMIENTO ENCENDIDO IGNICION ESCAPE ADMISION CABEZA MULTIPLE PUNTERIAS CARTER RADIADOR BIELA BANCADA
-RUEDA AMORTIGUADOR ESTABILIZADOR BUJIA CADENA BANDA TIEMPO REFRIGERANTE ANTICONGELANTE LIMPIAPARABRISAS VELOCIMETRO
-HORQUILLA CARDAN DIFERENCIAL CORONA EJE MAZA ACCESORIOS LOCA TENSORA DISCO TAMBOR CALIPER CRISTAL PUERTA VENTILADOR
-PRESION VOLTAJE MARCHA EMPAQUE EMPUJE SELECTOR CAMBIOS CALEFACCION TURBO TURBOCARGADOR CLIMA EVAPORADOR
-CONDENSADOR COMPRESOR LADO`.split(/\s+/).map((w) => palabraPlana(w)));
-const firma = (nombre) => {
-    const ws = plano(nombre).split(' ').filter(Boolean).map(palabraPlana);
-    if (!ws.length || /\d/.test(ws[0]) || MARCAS.has(ws[0]) || ws.slice(0, 3).includes('O')) return null;
-    const de = [];
-    for (const w of ws.slice(1)) {
-        if (/\d/.test(w) || MARCAS.has(w) || MARCAS_AL_INICIO.has(w) || MODELO.has(w)) break;
-        if (PARA_QUE.has(w) && !de.includes(w)) de.push(w);
-    }
-    const eje = EJES.map((par) => par.filter((p) => ws.includes(p))).map((x) => (x.length === 1 ? x[0] : null));
-    const lado = LADOS.filter((p) => ws.includes(p));
-    // "con aire" / "sin rotula": lo que trae o no trae ("con/sin" no dice)
-    const con = new Set();
-    const sin = new Set();
-    ws.forEach((w, i) => {
-        if ((w !== 'CON' && w !== 'SIN') || ws[i + 1] === 'SIN' || ws[i - 1] === 'CON') return;
-        const que = ws[i + 1] === 'A' && ws[i + 2] === 'A' ? 'AIRE' : ws[i + 1];
-        if (que && !/\d/.test(que)) (w === 'CON' ? con : sin).add(que);
-    });
-    return { pieza: ws[0], de, eje, lado: lado.length === 1 ? lado[0] : null, con, sin };
-};
-
-/**
- * Si una foto de Optimo ("Bomba de agua con polea 16VAL") es de la misma pieza que una de DAPESA ya con su nombre de
- * la tienda ("Bomba agua Nissan Sentra B17"): misma pieza, y para las que no se distinguen solas, el mismo "de que".
- * En la duda, no: un producto sin foto es mejor que uno con la foto de otra pieza.
- */
-export const mismaPieza = (nombreDapesa, nombreOptimo) => {
-    const a = firma(nombreDapesa);
-    const b = firma(nombreOptimo);
-    if (!a || !b || a.pieza !== b.pieza) return false;
-    if (a.eje.some((e, i) => e && b.eje[i] && e !== b.eje[i])) return false;
-    if ([...a.con].some((w) => b.sin.has(w)) || [...a.sin].some((w) => b.con.has(w))) return false;
-    if (PIEZA_SOLA.has(a.pieza)) return true;
-    // el mismo "para que", completo: "kit de distribucion" no es "kit de distribucion con bomba de agua"
-    return a.de.length > 0 && a.de.length === b.de.length && a.de.every((w, i) => w === b.de[i]);
-};
-
-/** Si las dos dicen el mismo lado (o alguna no lo dice): para preferir la foto del lado correcto. */
-export const mismoLado = (nombreDapesa, nombreOptimo) => {
-    const a = firma(nombreDapesa)?.lado;
-    const b = firma(nombreOptimo)?.lado;
-    return !a || !b || a === b;
 };

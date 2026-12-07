@@ -22,9 +22,9 @@
  *   - Vehiculos de cada pieza en `producto_vehiculo` (marca y modelo de la
  *     descripcion, con los nombres de vehiculos.js), para el filtro de la
  *     tienda. Los productos de WEB que no tenian vehiculos tambien los reciben.
- *   - Fotos: las de Optimo cuando la pieza es equivalente a una de su catalogo
- *     del mismo tipo (ya estan en el bucket como productos/optimo/<sha>.webp).
- *     Las de Optimo que ya no le tocan a una pieza de DAPESA se quitan.
+ *   - Fotos: cada proveedor solo con las suyas. A una pieza de DAPESA se le
+ *     quitan las de Optimo (productos/optimo/...) que le hubiera prestado una
+ *     carga anterior; las demas (las que se suban de DAPESA) no se tocan.
  *   - Grupos en ingles (Direction, Brakes...): sus productos pasan al de
  *     espanol y se borran, o se renombran si no hay uno en espanol.
  *   - Columnas nuevas de `producto`: fabricante, origen y busqueda (texto para
@@ -49,7 +49,7 @@ import { gunzipSync } from 'node:zlib';
 
 import { precioTienda, sinIva, utilidadDe } from '../src/app/lib/precios-tienda.mjs';
 import { CATEGORIAS_TIENDA, GRUPOS_EN_INGLES } from '../src/app/lib/categorias-tienda.mjs';
-import { clasificarDapesa, fotoCompatible, mismaPieza, mismoLado, nombreDapesa, plano, vehiculosDapesa } from '../src/app/lib/dapesa.mjs';
+import { clasificarDapesa, nombreDapesa, plano, vehiculosDapesa } from '../src/app/lib/dapesa.mjs';
 import { marcaCanonica, modeloCanonico, vehiculosDe } from '../src/app/lib/vehiculos.js';
 
 const require = createRequire(import.meta.url);
@@ -63,7 +63,6 @@ const arg = (nombre) => {
 const APLICAR = process.argv.includes('--aplicar');
 const SOLO_ESQUEMA = process.argv.includes('--solo-esquema');
 const LISTA = resolve(arg('--lista') ?? join(RAIZ, '..', 'ztellarcar', 'data', 'dapesa', 'lista.tsv.gz'));
-const OPTIMO = join(RAIZ, '..', 'ztellarcar', 'data', 'optimo', 'catalogo.json.gz');
 const REPORTE = arg('--reporte');
 const CANDADO = 742_118_303;
 const SUCURSAL_WEB = 1;
@@ -99,29 +98,6 @@ const leerLista = () => {
         .filter((p) => p.sku && p.publico > 0);
 };
 
-// Piezas de Optimo con foto, por cualquiera de sus numeros (SKU, OEM, equivalencias). Presta sus fotos una que sea la
-// misma pieza (fotoCompatible y mismaPieza), del mismo lado si la hay; si ninguna lo es, la pieza se queda sin foto.
-const leerFotosOptimo = () => {
-    const llave = (s) => plano(s).replace(/ /g, '');
-    const fotos = new Map();
-    const { products } = JSON.parse(gunzipSync(readFileSync(OPTIMO)).toString('utf8'));
-    for (const p of products) {
-        if (!p.images?.length) continue;
-        const pieza = { rutas: p.images.map((img) => `productos/optimo/${img.sha}.webp`), name: p.name, category: p.category, subcategory: p.subcategory };
-        const numeros = [p.sku, ...(p.oem ?? []), ...(p.equivalents ?? []).flatMap((e) => String(e).split('/'))];
-        for (const n of numeros) {
-            const k = llave(n);
-            if (k.length < 5) continue;
-            if (fotos.has(k)) fotos.get(k).push(pieza);
-            else fotos.set(k, [pieza]);
-        }
-    }
-    return (sku, clase, nombre) => {
-        const k = llave(sku);
-        const misma = (fotos.get(k) ?? []).filter((pieza) => fotoCompatible(k, clase, pieza) && mismaPieza(nombre, pieza.name));
-        return (misma.find((pieza) => mismoLado(nombre, pieza.name)) ?? misma[0])?.rutas ?? [];
-    };
-};
 const esDeOptimo = (ruta) => ruta.startsWith('productos/optimo/');
 
 /** "BOMBA AGUA TSURU 92-17" + "KNADIAN" -> "Bomba agua Nissan Tsuru 92-17 Knadian" (nombreDapesa), hasta 100 caracteres. */
@@ -173,7 +149,7 @@ const marcaDeOptimo = (marca, modelo) => {
 
 /* ----------------------------------------------------------------- plan */
 
-const planear = async (db, lista, fotoDe) => {
+const planear = async (db, lista) => {
     const columnas = new Set((await db.query(
         "SELECT column_name FROM information_schema.columns WHERE table_name = 'producto' AND table_schema = current_schema()"
     )).rows.map((r) => r.column_name));
@@ -223,7 +199,6 @@ const planear = async (db, lista, fotoDe) => {
         yaEstaban: [],
         renombrados: [],
         ocultar: [],
-        fotos: [],
         fotosQuitar: [],
         vehiculos: [],
         vehiculosPropios: [],
@@ -317,12 +292,8 @@ const planear = async (db, lista, fotoDe) => {
             plan.webNuevos.push({ iddetalle: renglon.iddetalle, num_parte: parte, costo: fila.costo, precio: fila.precio });
         }
 
-        // Las de Optimo que ya no le tocan se quitan (otra pieza con el mismo numero); sin fotos, recibe las suyas.
-        const actuales = fotos.get(parte) ?? [];
-        const rutas = fotoDe(p.sku, clase, nombre);
-        const sobran = actuales.filter((ruta) => esDeOptimo(ruta) && !rutas.includes(ruta));
-        sobran.forEach((ruta) => plan.fotosQuitar.push({ num_parte: parte, ruta }));
-        if (actuales.length === sobran.length) rutas.forEach((ruta) => plan.fotos.push({ num_parte: parte, ruta }));
+        // Cada proveedor con sus fotos: las de Optimo que tenga una pieza de DAPESA se quitan.
+        (fotos.get(parte) ?? []).filter(esDeOptimo).forEach((ruta) => plan.fotosQuitar.push({ num_parte: parte, ruta }));
         if (autos.length) plan.vehiculos.push({ num_parte: parte, vehiculos: autos });
     }
 
@@ -515,13 +486,6 @@ const aplicar = async (db, plan) => {
                 [lote.map((f) => f.num_parte), lote.map((f) => f.ruta)]
             );
         }
-        for (const lote of lotes(plan.fotos)) {
-            await db.query(
-                `INSERT INTO imagenes (ruta, num_parte)
-                 SELECT u.ruta, u.num_parte FROM unnest($1::varchar[], $2::varchar[], $3::int[]) AS u(ruta, num_parte, orden) ORDER BY u.orden`,
-                [lote.map((f) => f.ruta), lote.map((f) => f.num_parte), lote.map((_, i) => i)]
-            );
-        }
         await escribirVehiculos(db, [...plan.vehiculos, ...plan.vehiculosPropios]);
         for (const lote of lotes(plan.canonicos)) {
             await db.query(
@@ -556,8 +520,7 @@ const resumen = (plan, lista) => ({
     codigoRepetidoConSufijo: plan.renombrados.length,
     renglonesWebNuevosOCambiados: plan.webNuevos.length,
     ocultosPorqueYaNoVienen: plan.ocultar.length,
-    conFotoDeOptimo: new Set(plan.fotos.map((f) => f.num_parte)).size,
-    fotosDeOtraPiezaQuitadas: new Set(plan.fotosQuitar.map((f) => f.num_parte)).size,
+    fotosDeOptimoQuitadas: new Set(plan.fotosQuitar.map((f) => f.num_parte)).size,
     conVehiculos: plan.vehiculos.length,
     propiosWebConVehiculosNuevos: plan.vehiculosPropios.length,
     vehiculosDeOptimoRenombrados: plan.canonicos.length,
@@ -600,11 +563,10 @@ const main = async () => {
         return;
     }
     const lista = leerLista();
-    const fotoDe = leerFotosOptimo();
     const db = new Client({ connectionString: urlDeBase() });
     await db.connect();
     try {
-        const plan = await planear(db, lista, fotoDe);
+        const plan = await planear(db, lista);
         console.log(JSON.stringify(resumen(plan, lista), null, 2));
         if (REPORTE) writeFileSync(REPORTE, JSON.stringify(plan, null, 2));
         if (!APLICAR) {

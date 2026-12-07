@@ -126,13 +126,14 @@ function KitBuilder({ kit, vehiculo, productos, lang }) {
         ranuras.map((r) => [r.id, r.on && r.opciones.length > 0])
     ));
     const [elecciones, setElecciones] = useState(() => Object.fromEntries(
-        ranuras.filter((r) => r.opciones.length).map((r) => [r.id, r.opciones[0].num_parte])
+        ranuras.filter((r) => r.opciones.length).map((r) => [r.id, r.opciones[0].clave])
     ));
     const [agregadas, setAgregadas] = useState(0);
 
-    const elegidaDe = (ranura) => ranura.opciones.find((p) => p.num_parte === elecciones[ranura.id]) ?? ranura.opciones[0];
+    // una opcion es lo que va al carrito por esa ranura (una pieza, o la derecha con su izquierda)
+    const elegidaDe = (ranura) => ranura.opciones.find((o) => o.clave === elecciones[ranura.id]) ?? ranura.opciones[0];
     const enCarrito = ranuras.filter((r) => incluidas[r.id] && r.opciones.length);
-    const total = enCarrito.reduce((suma, r) => suma + Number(elegidaDe(r).precio) * r.piezas, 0);
+    const total = enCarrito.reduce((suma, r) => suma + elegidaDe(r).precio, 0);
     const piezas = enCarrito.reduce((suma, r) => suma + r.piezas, 0);
     const faltan = ranuras.filter((r) => !r.opciones.length && r.on);
     const nombreRanura = (r) => t(`solutions.kits.${kit.slug}.slots.${r.id}`);
@@ -140,7 +141,7 @@ function KitBuilder({ kit, vehiculo, productos, lang }) {
     const auto = etiquetaVehiculo(vehiculo);
 
     const agregar = () => {
-        enCarrito.forEach((r) => addToCart(elegidaDe(r), r.piezas));
+        enCarrito.forEach((r) => elegidaDe(r).lineas.forEach(([producto, cantidad]) => addToCart(producto, cantidad)));
         setAgregadas(piezas);
     };
 
@@ -178,7 +179,7 @@ function KitBuilder({ kit, vehiculo, productos, lang }) {
                             {hay && (
                                 <div className="flex items-center gap-3 sm:w-[24rem]">
                                     <img
-                                        src={resolveMainProductImage(elegida)}
+                                        src={resolveMainProductImage(elegida.producto)}
                                         alt=""
                                         loading="lazy"
                                         className="size-14 shrink-0 rounded-xl bg-white object-cover shadow-sm"
@@ -186,13 +187,13 @@ function KitBuilder({ kit, vehiculo, productos, lang }) {
                                     <div className="min-w-0 flex-1">
                                         {ranura.opciones.length > 1 ? (
                                             <select
-                                                value={elegida.num_parte}
+                                                value={elegida.clave}
                                                 onChange={(event) => setElecciones((prev) => ({ ...prev, [ranura.id]: event.target.value }))}
                                                 aria-label={nombreRanura(ranura)}
                                                 className="w-full truncate rounded-xl border border-[rgb(var(--color-text))]/15 bg-[rgb(var(--color-card))] px-2 py-2 text-sm text-[rgb(var(--color-text))] [&>option]:text-black"
                                             >
                                                 {ranura.opciones.map((opcion) => (
-                                                    <option key={opcion.num_parte} value={opcion.num_parte}>
+                                                    <option key={opcion.clave} value={opcion.clave}>
                                                         {opcion.descripcion} · {formatoPrecio(opcion.precio)}
                                                     </option>
                                                 ))}
@@ -200,10 +201,10 @@ function KitBuilder({ kit, vehiculo, productos, lang }) {
                                         ) : (
                                             <p className="line-clamp-2 text-sm text-[rgb(var(--color-text))]">{elegida.descripcion}</p>
                                         )}
-                                        <p className="mt-1 text-xs text-[rgb(var(--color-text))]/55">{elegida.num_parte}</p>
+                                        <p className="mt-1 text-xs text-[rgb(var(--color-text))]/55">{elegida.lineas.map(([p]) => p.num_parte).join(' + ')}</p>
                                     </div>
                                     <span className="shrink-0 text-right font-bold tabular-nums text-[rgb(var(--color-text))]">
-                                        {formatoPrecio(Number(elegida.precio) * ranura.piezas)}
+                                        {formatoPrecio(elegida.precio)}
                                     </span>
                                 </div>
                             )}
