@@ -114,51 +114,51 @@ const ORDEN_SQL = {
 
 /* ---------------------------------------------------------------- cache --- */
 
-// Las paginas mas pedidas (la primera, sin filtros) se repiten: un minuto en
-// memoria, pocas y chicas.
-const paginas = new Map();
-const deCache = (clave) => {
-    const hit = paginas.get(clave);
-    if (!hit || Date.now() - hit.en > SEGUNDOS_PAGINA * 1000) return null;
-    return hit.valor;
-};
-const aCache = (clave, valor) => {
-    if (paginas.size >= MAX_EN_CACHE) paginas.delete(paginas.keys().next().value);
-    paginas.set(clave, { en: Date.now(), valor });
+// Lo mismo se pide seguido (la primera pagina sin filtros; las casillas de
+// unos filtros mientras se pasa de pagina): un minuto en memoria, pocas y
+// chicas. Se guarda la promesa: dos pedidos iguales a la vez (la pagina y la
+// que la tienda adelanta) hacen una sola consulta.
+const recientes = new Map();
+const recordar = (clave, calcular) => {
+    const hit = recientes.get(clave);
+    if (hit && Date.now() - hit.en <= SEGUNDOS_PAGINA * 1000) return hit.valor;
+    recientes.delete(clave);
+    if (recientes.size >= MAX_EN_CACHE) recientes.delete(recientes.keys().next().value);
+    const valor = calcular();
+    recientes.set(clave, { en: Date.now(), valor });
+    valor.catch(() => {
+        if (recientes.get(clave)?.valor === valor) recientes.delete(clave);
+    });
+    return valor;
 };
 
 /* --------------------------------------------------------------- catalogo --- */
 
-/**
- * Una pagina de Productos: { productos, total, pagina, paginas, departamentos,
- * tipos }. `departamentos` cuenta con busqueda, auto, oferta y foto;
- * `tipos`, ademas, con los departamentos elegidos.
- */
-export const buscarCatalogo = async (f) => {
-    const clave = JSON.stringify(f);
-    const guardado = deCache(clave);
-    if (guardado) return guardado;
+const DEP = `COALESCE(lower(trim(CASE WHEN p.idgrupo > 0 THEN g.grupo END)), 'otros')`;
+const CATEGORIA = `NULLIF(c.categoria, 'Sin categoría')`;
+const DESDE_WEB_CON_FOTO = DESDE_WEB.replace(
+    'LEFT JOIN grupo',
+    'LEFT JOIN (SELECT DISTINCT num_parte FROM imagenes) f ON f.num_parte = p.num_parte\n      LEFT JOIN grupo'
+);
 
+/**
+ * Las casillas y el total: no dependen de la pagina ni del orden, asi que al
+ * pasar de pagina salen de `recientes`. `departamentos` cuenta con busqueda,
+ * auto, oferta y foto; `tipos`, ademas, con los departamentos elegidos.
+ */
+const contarCatalogo = async (f) => {
     const params = [];
-    const { sql: donde, palabras } = condiciones(f, params);
+    const { sql: donde } = condiciones(f, params);
     const agregar = (valor) => {
         params.push(valor);
         return `$${params.length}`;
     };
     const deps = f.deps.length ? agregar(f.deps) : null;
     const tipos = f.tipos.length ? agregar(f.tipos) : null;
-    const primera = agregar(palabras[0] ? `${palabras[0]}%` : null);
-    const limite = agregar(POR_PAGINA);
-    const desde = agregar((f.pagina - 1) * POR_PAGINA);
-
     const [fila] = await consultar(
         `WITH base AS MATERIALIZED (
-            SELECT ${COLUMNAS},
-                   COALESCE(lower(trim(CASE WHEN p.idgrupo > 0 THEN g.grupo END)), 'otros') AS dep,
-                   (CASE WHEN ${primera}::text IS NOT NULL AND (lower(p.num_parte) LIKE ${primera} OR p.busqueda LIKE ${primera}) THEN 8 ELSE 0 END
-                    + CASE WHEN f.num_parte IS NOT NULL THEN 4 ELSE 0 END
-                    + CASE WHEN d.existencia > 0 THEN 2 ELSE 0 END) AS puntos
-            ${DESDE_WEB.replace('LEFT JOIN grupo', 'LEFT JOIN (SELECT DISTINCT num_parte FROM imagenes) f ON f.num_parte = p.num_parte\n      LEFT JOIN grupo')} ${donde}
+            SELECT ${DEP} AS dep, CASE WHEN p.idgrupo > 0 THEN g.grupo END AS grupo, ${CATEGORIA} AS categoria
+            ${DESDE_WEB} ${donde}
          ),
          en_deps AS (SELECT * FROM base WHERE ${deps ? `dep = ANY(${deps}::text[])` : 'true'}),
          final AS (SELECT * FROM en_deps WHERE ${tipos ? `categoria = ANY(${tipos}::text[])` : 'true'})
@@ -167,24 +167,75 @@ export const buscarCatalogo = async (f) => {
               SELECT dep AS valor, max(grupo) AS grupo, count(*)::int AS n FROM base GROUP BY dep) x) AS departamentos,
            (SELECT COALESCE(json_agg(x ORDER BY x.n DESC, x.valor), '[]') FROM (
               SELECT categoria AS valor, count(*)::int AS n FROM en_deps WHERE categoria IS NOT NULL GROUP BY categoria) x) AS tipos,
-           (SELECT count(*)::int FROM final) AS total,
-           (SELECT COALESCE(json_agg(y ORDER BY y.lugar), '[]') FROM (
-              SELECT x.*, ${EXTRAS}
-                FROM (SELECT *, row_number() OVER (ORDER BY ${ORDEN_SQL[f.orden]}) AS lugar
-                        FROM final ORDER BY ${ORDEN_SQL[f.orden]} LIMIT ${limite} OFFSET ${desde}) x) y) AS productos`,
+           (SELECT count(*)::int FROM final) AS total`,
         params
     );
-    const total = fila?.total ?? 0;
-    const resultado = {
-        productos: fila?.productos ?? [],
-        total,
-        pagina: f.pagina,
-        paginas: Math.max(1, Math.ceil(total / POR_PAGINA)),
-        departamentos: fila?.departamentos ?? [],
-        tipos: fila?.tipos ?? [],
+    return { total: fila?.total ?? 0, departamentos: fila?.departamentos ?? [], tipos: fila?.tipos ?? [] };
+};
+
+/**
+ * Las POR_PAGINA piezas de una pagina. Primero ordena solo las llaves (un
+ * top-N en memoria, sin llevar todas las columnas de 140 mil filas al disco)
+ * y despues completa esas pocas. `num_parte` desempata: hay miles de
+ * descripciones repetidas y sin el, una pieza podia salir en dos paginas.
+ */
+const paginaCatalogo = async (f) => {
+    const params = [];
+    const { sql: donde, palabras } = condiciones(f, params);
+    const agregar = (valor) => {
+        params.push(valor);
+        return `$${params.length}`;
     };
-    aCache(clave, resultado);
-    return resultado;
+    const deps = f.deps.length ? ` AND ${DEP} = ANY(${agregar(f.deps)}::text[])` : '';
+    const tipos = f.tipos.length ? ` AND ${CATEGORIA} = ANY(${agregar(f.tipos)}::text[])` : '';
+    const primera = agregar(palabras[0] ? `${palabras[0]}%` : null);
+    const limite = agregar(POR_PAGINA);
+    const desde = agregar((f.pagina - 1) * POR_PAGINA);
+    const orden = `${ORDEN_SQL[f.orden]}, num_parte`;
+
+    const [fila] = await consultar(
+        `WITH llaves AS (
+            SELECT k.num_parte, k.puntos, row_number() OVER (ORDER BY ${orden}) AS lugar
+              FROM (SELECT * FROM (
+                      SELECT p.num_parte, p.descripcion, d.precio,
+                             (CASE WHEN ${primera}::text IS NOT NULL AND (lower(p.num_parte) LIKE ${primera} OR p.busqueda LIKE ${primera}) THEN 8 ELSE 0 END
+                              + CASE WHEN f.num_parte IS NOT NULL THEN 4 ELSE 0 END
+                              + CASE WHEN d.existencia > 0 THEN 2 ELSE 0 END) AS puntos
+                      ${DESDE_WEB_CON_FOTO} ${donde}${deps}${tipos}) s
+                     ORDER BY ${orden} LIMIT ${limite} OFFSET ${desde}) k
+         )
+         SELECT COALESCE(json_agg(y ORDER BY y.lugar), '[]') AS productos FROM (
+            SELECT x.*, ${EXTRAS} FROM (
+                SELECT ${COLUMNAS}, ${DEP} AS dep, k.puntos, k.lugar
+                  FROM llaves k
+                  JOIN producto p ON p.num_parte = k.num_parte
+                  JOIN detalle d ON d.num_parte = p.num_parte AND d.idsucursal = (SELECT idsucursal FROM sucursal WHERE sucursal = 'WEB' LIMIT 1)
+                  LEFT JOIN grupo g ON g.idgrupo = p.idgrupo
+                  LEFT JOIN categoria c ON c.idcategoria = p.idcategoria) x) y`,
+        params
+    );
+    return fila?.productos ?? [];
+};
+
+/**
+ * Una pagina de Productos: { productos, total, pagina, paginas, departamentos,
+ * tipos }. Las casillas y la pagina van en paralelo y en cache por separado.
+ */
+export const buscarCatalogo = async (f) => {
+    const { q, deps, tipos, oferta, foto, vehiculo } = f;
+    const [conteo, productos] = await Promise.all([
+        recordar(`conteo:${JSON.stringify({ q, deps, tipos, oferta, foto, vehiculo })}`, () => contarCatalogo(f)),
+        recordar(`pagina:${JSON.stringify(f)}`, () => paginaCatalogo(f)),
+    ]);
+    return {
+        productos,
+        total: conteo.total,
+        pagina: f.pagina,
+        // filtrosDeUrl no pasa de MAX_PAGINA: ofrecer mas paginas repetia la ultima.
+        paginas: Math.min(MAX_PAGINA, Math.max(1, Math.ceil(conteo.total / POR_PAGINA))),
+        departamentos: conteo.departamentos,
+        tipos: conteo.tipos,
+    };
 };
 
 /** Las piezas `partes` (num_parte) con la forma del catalogo, hasta 200. */

@@ -92,11 +92,60 @@ const escribirUrl = (f, vehiculo) => {
   window.history.replaceState(null, '', `${window.location.pathname}${texto ? `?${texto}` : ''}`);
 };
 
+// Las paginas ya vistas y la siguiente, que se pide antes de que la toquen:
+// un minuto en memoria, asi pasar de pagina (o volver) no espera al servidor.
+// Las consultas van con los parametros ordenados para que la misma pagina
+// tenga siempre la misma llave.
+const VIDA_PAGINA_MS = 60_000;
+const MAX_PAGINAS_GUARDADAS = 40;
+const paginasGuardadas = new Map();
+
+const conPagina = (consulta, n) => {
+  const p = new URLSearchParams(consulta);
+  if (n > 1) p.set('pagina', String(n));
+  else p.delete('pagina');
+  p.sort();
+  return p.toString();
+};
+
+/** Lo de `consulta` si ya llego, para pintarlo sin esperar; si no, null. */
+const paginaLista = (consulta) => {
+  const hit = paginasGuardadas.get(consulta);
+  return hit && Date.now() - hit.en < VIDA_PAGINA_MS ? hit.datos : null;
+};
+
+/** La pagina de `consulta` (/api/catalogo): una sola peticion aunque se pida varias veces. */
+const pedirPagina = (consulta) => {
+  const hit = paginasGuardadas.get(consulta);
+  if (hit && Date.now() - hit.en < VIDA_PAGINA_MS) return hit.promesa;
+  paginasGuardadas.delete(consulta);
+  if (paginasGuardadas.size >= MAX_PAGINAS_GUARDADAS) paginasGuardadas.delete(paginasGuardadas.keys().next().value);
+  const entrada = { en: Date.now(), datos: null, promesa: null };
+  entrada.promesa = fetch(`/api/catalogo?${consulta}`, { headers: { Accept: 'application/json' } })
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`Error ${response.status}: ${response.statusText}`);
+      const datos = await response.json();
+      entrada.datos = {
+        ...datos,
+        consulta,
+        // `rutas` llega como array desde Postgres (json_agg) y como string
+        // JSON desde el MySQL original: parseProductRoutes acepta las dos.
+        productos: (datos.productos ?? []).map((p) => ({ ...p, precio: Number(p.precio), rutasParsed: parseProductRoutes(p.rutas) })),
+      };
+      return entrada.datos;
+    });
+  // Un error no se queda guardado: Reintentar vuelve a pedirla.
+  entrada.promesa.catch(() => {
+    if (paginasGuardadas.get(consulta) === entrada) paginasGuardadas.delete(consulta);
+  });
+  paginasGuardadas.set(consulta, entrada);
+  return entrada.promesa;
+};
+
 export default function CardProducts() {
   const { t, i18n } = useTranslation();
   const lang = i18n?.language || 'es';
   const [respuesta, setRespuesta] = useState(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [refreshIndex, setRefreshIndex] = useState(0);
   const [detalle, setDetalle] = useState(null);
@@ -107,7 +156,6 @@ export default function CardProducts() {
   const [garajeAbierto, setGarajeAbierto] = useState(false);
   const vehiculoGuardado = useVehiculo();
   const { totalUnits } = useCart();
-  const arriba = useRef(null);
   // Una marca justo antes de la barra: cuando sale por arriba, la barra ya esta pegada.
   const marca = useRef(null);
   const [pegada, setPegada] = useState(false);
@@ -134,8 +182,9 @@ export default function CardProducts() {
     if (listo) escribirUrl(filtros, vehiculo);
   }, [filtros, vehiculo, listo]);
 
-  // Una pagina del catalogo con sus casillas (/api/catalogo). Mientras llega
-  // la siguiente se queda la anterior, atenuada.
+  // Una pagina del catalogo con sus casillas (/api/catalogo). Si ya esta en
+  // memoria se pinta de inmediato; si no, al cambiar de pagina salen
+  // esqueletos y al cambiar un filtro se queda la anterior, atenuada.
   const consulta = useMemo(() => {
     const p = new URLSearchParams();
     if (busqueda) p.set('q', busqueda);
@@ -146,34 +195,35 @@ export default function CardProducts() {
     if (filtros.orden !== 'relevancia') p.set('orden', filtros.orden);
     if (filtros.pagina > 1) p.set('pagina', String(filtros.pagina));
     if (vehiculo) p.set('vehiculo', vehiculoAParametro(vehiculo));
+    p.sort();
     return p.toString();
   }, [busqueda, filtros.deps, filtros.tipos, filtros.oferta, filtros.foto, filtros.orden, filtros.pagina, vehiculo]);
 
   useEffect(() => {
     if (!listo) return undefined;
-    const controller = new AbortController();
-    setIsLoading(true);
+    let vigente = true;
     setError(null);
-    fetch(`/api/catalogo?${consulta}`, { signal: controller.signal, headers: { Accept: 'application/json' } })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Error ${response.status}: ${response.statusText}`);
-        const datos = await response.json();
-        setRespuesta({
-          ...datos,
-          // `rutas` llega como array desde Postgres (json_agg) y como string
-          // JSON desde el MySQL original: parseProductRoutes acepta las dos.
-          productos: (datos.productos ?? []).map((p) => ({ ...p, precio: Number(p.precio), rutasParsed: parseProductRoutes(p.rutas) })),
-        });
-        setIsLoading(false);
+    pedirPagina(consulta)
+      .then((datos) => {
+        if (!vigente) return;
+        setRespuesta(datos);
+        // La siguiente se pide ya: "siguiente" no espera al servidor.
+        if (datos.pagina < datos.paginas) pedirPagina(conPagina(consulta, datos.pagina + 1));
       })
       .catch((err) => {
-        if (controller.signal.aborted) return;
+        if (!vigente) return;
         console.error('Error fetching products:', err);
         setError(err);
-        setIsLoading(false);
       });
-    return () => controller.abort();
+    return () => { vigente = false; };
   }, [consulta, listo, refreshIndex]);
+
+  // Lo que se pinta: la pagina pedida si ya llego; si no, la anterior.
+  const lista = listo ? paginaLista(consulta) : null;
+  const mostrada = lista ?? respuesta;
+  const cargando = !lista && !error;
+  // Otra pagina que aun no llega: esqueletos, no los productos de la anterior.
+  const esperandoPagina = cargando && mostrada !== null && mostrada.pagina !== filtros.pagina;
 
   useEffect(() => {
     const nodo = marca.current;
@@ -185,7 +235,7 @@ export default function CardProducts() {
     );
     observador.observe(nodo);
     return () => observador.disconnect();
-  }, [respuesta === null, error]);
+  }, [mostrada === null]);
 
   // El boton "Vehiculo" del menu cambia el auto con la pagina ya abierta.
   useEffect(() => escucharVehiculo((nuevo) => {
@@ -203,7 +253,7 @@ export default function CardProducts() {
   // Las casillas cuentan en el servidor: departamentos con busqueda, auto e
   // interruptores; tipos, ademas, con los departamentos elegidos.
   const departamentos = useMemo(() => {
-    const cuenta = new Map((respuesta?.departamentos ?? []).map((d) => [d.valor, {
+    const cuenta = new Map((mostrada?.departamentos ?? []).map((d) => [d.valor, {
       valor: d.valor,
       etiqueta: d.valor === 'otros' ? t('catalog.others') : displayGrupo(d.grupo ?? d.valor),
       cuantos: d.n,
@@ -211,22 +261,24 @@ export default function CardProducts() {
     filtros.deps.forEach((d) => { if (!cuenta.has(d)) cuenta.set(d, { valor: d, etiqueta: displayGrupo(d), cuantos: 0 }); });
     const lugar = (v) => (ORDEN_DEPARTAMENTOS.indexOf(v) === -1 ? 99 : ORDEN_DEPARTAMENTOS.indexOf(v));
     return [...cuenta.values()].sort((a, b) => lugar(a.valor) - lugar(b.valor) || b.cuantos - a.cuantos);
-  }, [respuesta, filtros.deps, t]);
+  }, [mostrada, filtros.deps, t]);
 
   const tipos = useMemo(() => {
-    const cuenta = new Map((respuesta?.tipos ?? []).map((tp) => [tp.valor, { valor: tp.valor, etiqueta: tp.valor, cuantos: tp.n }]));
+    const cuenta = new Map((mostrada?.tipos ?? []).map((tp) => [tp.valor, { valor: tp.valor, etiqueta: tp.valor, cuantos: tp.n }]));
     filtros.tipos.forEach((s) => { if (!cuenta.has(s)) cuenta.set(s, { valor: s, etiqueta: s, cuantos: 0 }); });
     return [...cuenta.values()].sort((a, b) => b.cuantos - a.cuantos || a.etiqueta.localeCompare(b.etiqueta, 'es'));
-  }, [respuesta, filtros.tipos]);
+  }, [mostrada, filtros.tipos]);
 
-  const total = respuesta?.total ?? 0;
-  const paginas = respuesta?.paginas ?? 1;
+  const total = mostrada?.total ?? 0;
+  const paginas = mostrada?.paginas ?? 1;
   const pagina = Math.min(filtros.pagina, paginas);
-  const visibles = useMemo(() => (respuesta?.productos ?? []).map((product) => conOferta(product, porParte)), [respuesta, porParte]);
+  const visibles = useMemo(() => (mostrada?.productos ?? []).map((product) => conOferta(product, porParte)), [mostrada, porParte]);
 
   const irAPagina = (n) => {
     setFiltros((f) => ({ ...f, pagina: n }));
-    arriba.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // A la marca, no a la barra: pegada (sticky) la barra ya "se ve" y
+    // scrollIntoView no movia nada; la pagina nueva quedaba arriba, fuera de vista.
+    marca.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const etiquetaDep = (valor) => departamentos.find((d) => d.valor === valor)?.etiqueta ?? displayGrupo(valor);
@@ -244,22 +296,8 @@ export default function CardProducts() {
   };
   const conteo = t(total === 1 ? 'catalog.resultsOne' : 'catalog.resultsMany', { count: total.toLocaleString('es-MX') });
 
-  if (!respuesta && isLoading) return <Spinner />;
-  if (error && !respuesta) {
-    return (
-      <div className="space-y-4 px-6 py-20 text-center text-[rgb(var(--color-text))]">
-        <p className="text-lg font-semibold">{t('common.errorProducts')}</p>
-        {error?.message && <p className="break-words text-sm text-[rgb(var(--color-text))]/70">{error.message}</p>}
-        <button
-          type="button"
-          onClick={() => setRefreshIndex((prev) => prev + 1)}
-          className="inline-flex items-center rounded-full bg-[rgb(var(--color-text))] px-6 py-2 text-sm font-semibold text-[rgb(var(--color-card))] shadow transition hover:opacity-90"
-        >
-          {t('common.retry')}
-        </button>
-      </div>
-    );
-  }
+  const reintentar = () => setRefreshIndex((prev) => prev + 1);
+  if (!mostrada) return error ? <AvisoError error={error} onReintentar={reintentar} /> : <Spinner />;
 
   const panel = (
     <PanelFiltros
@@ -291,8 +329,9 @@ export default function CardProducts() {
           z-30: arriba de la etiqueta del grupo y los tres puntos de las tarjetas (z-10). Fondo
           opaco como ztellarcar y, ya pegada, una franja del mismo color cubre el hueco alrededor
           del menu flotante: los productos no se asoman al desplazarse. */}
-      <div ref={marca} aria-hidden="true" className="h-px" />
-      <div ref={arriba} className={`sticky top-24 z-30 mb-8 mt-10 w-full scroll-mt-28 border-y border-[rgb(var(--color-text))]/10 bg-[rgb(var(--color-bg))] transition-shadow ${pegada ? 'shadow-md shadow-black/5' : ''}`}>
+      {/* scroll-mt: 96px (top-24) menos la marca y el mt-10 de la barra; al pasar de pagina la barra queda justo donde se pega. */}
+      <div ref={marca} aria-hidden="true" className="h-px scroll-mt-[55px]" />
+      <div className={`sticky top-24 z-30 mb-8 mt-10 w-full border-y border-[rgb(var(--color-text))]/10 bg-[rgb(var(--color-bg))] transition-shadow ${pegada ? 'shadow-md shadow-black/5' : ''}`}>
         {pegada && <div aria-hidden="true" className="absolute inset-x-0 bottom-full h-[100vh] bg-[rgb(var(--color-card))]" />}
         <div className="mx-auto w-full max-w-7xl px-4 py-2.5 sm:px-8 sm:py-3">
           <div className="flex items-center gap-2">
@@ -386,7 +425,13 @@ export default function CardProducts() {
           </aside>
           <div>
             <p className="mb-4 text-sm text-[rgb(var(--color-text))]/60 md:hidden">{conteo}</p>
-            {visibles.length === 0 ? (
+            {error ? (
+              <AvisoError error={error} onReintentar={reintentar} />
+            ) : esperandoPagina ? (
+              <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+                {Array.from({ length: POR_PAGINA }, (_, i) => <li key={i}><TarjetaVacia /></li>)}
+              </ul>
+            ) : visibles.length === 0 ? (
               <div className="flex flex-col items-center rounded-3xl border border-[rgb(var(--color-text))]/10 px-6 py-20 text-center">
                 <PiMagnifyingGlassBold className="size-16 text-[rgb(var(--color-text))]/25" aria-hidden="true" />
                 <p className="mt-6 text-2xl font-bold text-[rgb(var(--color-text))]">{t('catalog.emptyTitle')}</p>
@@ -396,13 +441,15 @@ export default function CardProducts() {
                 </button>
               </div>
             ) : (
+              // La entrada se anima cuando llegan los productos, no al tocar
+              // la pagina (antes entraba animada la anterior).
               <motion.ul
-                key={`${pagina}-${total}`}
+                key={mostrada.consulta}
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.3 }}
-                className={`grid grid-cols-1 gap-5 transition-opacity sm:grid-cols-2 xl:grid-cols-3 ${isLoading ? 'opacity-60' : ''}`}
-                aria-busy={isLoading}
+                className={`grid grid-cols-1 gap-5 transition-opacity sm:grid-cols-2 xl:grid-cols-3 ${cargando ? 'opacity-60' : ''}`}
+                aria-busy={cargando}
               >
                 {visibles.map((product) => (
                   <li key={product.num_parte}>
@@ -459,6 +506,41 @@ export default function CardProducts() {
       <VehicleGarage abierto={garajeAbierto} onCerrar={() => setGarajeAbierto(false)} lang={lang} />
       <ProductDetailsModal product={detalle} onClose={() => setDetalle(null)} />
     </section>
+  );
+}
+
+function AvisoError({ error, onReintentar }) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-4 px-6 py-20 text-center text-[rgb(var(--color-text))]">
+      <p className="text-lg font-semibold">{t('common.errorProducts')}</p>
+      {error?.message && <p className="break-words text-sm text-[rgb(var(--color-text))]/70">{error.message}</p>}
+      <button
+        type="button"
+        onClick={onReintentar}
+        className="inline-flex items-center rounded-full bg-[rgb(var(--color-text))] px-6 py-2 text-sm font-semibold text-[rgb(var(--color-card))] shadow transition hover:opacity-90"
+      >
+        {t('common.retry')}
+      </button>
+    </div>
+  );
+}
+
+/** El lugar de una tarjeta mientras llega su pagina (la forma de ProductCard). */
+function TarjetaVacia() {
+  const barra = 'animate-pulse rounded-full bg-[rgb(var(--color-text))]/10';
+  return (
+    <div className="flex h-full flex-col overflow-hidden rounded-3xl bg-[rgb(var(--color-card))] shadow-lg" aria-hidden="true">
+      <div className="aspect-square w-full animate-pulse bg-[rgb(var(--color-text))]/5" />
+      <div className="flex flex-1 flex-col items-center gap-3 p-4">
+        <div className={`h-4 w-4/5 ${barra}`} />
+        <div className={`h-4 w-1/2 ${barra}`} />
+        <div className="mt-6 flex w-full items-center justify-between border-t border-[rgb(var(--color-text))]/10 pt-4">
+          <div className={`h-3 w-20 ${barra}`} />
+          <div className={`size-11 ${barra}`} />
+        </div>
+      </div>
+    </div>
   );
 }
 
