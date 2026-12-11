@@ -1,14 +1,19 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useContext } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { MdRequestQuote } from 'react-icons/md';
 import Title from '../title';
+import { AuthContext } from '@/app/lib/auth-tracker';
+import { obtenerIdToken } from '@/app/lib/cognito-manager';
+import { estadoCotizacion, redondear } from '@/app/lib/cotizaciones';
 import { MdSell } from "react-icons/md";
 import { IoBagAdd, IoTicket } from 'react-icons/io5';
 import FindProducts from './find-products';
 import { LiaListAlt } from "react-icons/lia";
 import TableSales from './table-sales';
 import { useReactToPrint } from 'react-to-print';
-import ComponentToPrint, { prefetchBranchData } from './component-print';
+import ComponentToPrint, { prefetchBranchData, useUserBranch } from './component-print';
 import ClientOrderModal from './client-order-modal';
 import PaymentTypeModal from './payment-type-modal';
 import RowTypeModal from './row-type-modal';
@@ -17,8 +22,11 @@ import { HiOutlineViewGridAdd } from "react-icons/hi";
 import { MdAutorenew } from "react-icons/md";
 import ListToPrint from './list-print';
 import { buildApiUrl } from '@/app/lib/refautomex-api';
+import { useTranslation } from '@/app/lib/text/text-provider';
 
-const fetchNewSale = async (sale_data) => {
+// `t` llega por parametro: la funcion vive fuera del componente y no puede
+// usar el hook para leer el mensaje de error.
+const fetchNewSale = async (sale_data, t) => {
     const endpoint = buildApiUrl('/newSale');
     try {
         const response = await fetch(endpoint, {
@@ -40,7 +48,7 @@ const fetchNewSale = async (sale_data) => {
         return data?.folio;
     } catch (error) {
         console.error('Error generating sale:', error);
-        alert("Imposible vender, por favor intenta nuevamente más tarde.");
+        alert(t('panel.tickets.saleError'));
         return null;
     }
 };
@@ -50,7 +58,45 @@ const formatDate = (date) => {
     return date.toLocaleDateString('es-MX', options);
 };
 
+// Una cotizacion (Ventas > Cotizaciones) se vende aqui: ?cotizacion=<id>.
+const leerCotizacion = async (id) => {
+    const token = await obtenerIdToken();
+    const response = await fetch(`/api/cotizaciones?id=${encodeURIComponent(id)}`, {
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data?.error || '');
+    return data.cotizacion;
+};
+
+const ligarVentaACotizacion = async (id, folio) => {
+    const token = await obtenerIdToken();
+    const response = await fetch('/api/cotizaciones', {
+        method: 'PATCH',
+        cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, accion: 'vender', folio }),
+    });
+    if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data?.error || `Error ${response.status}`);
+    }
+};
+
 export default function Tickets() {
+    const { t } = useTranslation();
+    // La venta y la impresion son de la sucursal del empleado. El buscador
+    // muestra tambien WEB: se ve que se vende en linea y lo que solo esta ahi
+    // (las piezas de Optimo), para atender al cliente que llega con ellas.
+    const { userData: cuenta } = useContext(AuthContext);
+    const branch = useUserBranch(cuenta?.idsucursal);
+    const branchId = branch?.id ?? null;
+    const searchParams = useSearchParams();
+    const cotizacionPedida = searchParams.get('cotizacion');
+    // { id, folio, cliente } de la cotizacion que se esta vendiendo, o su error.
+    const [cotizacion, setCotizacion] = useState(null);
+    const [avisoCotizacion, setAvisoCotizacion] = useState(null);
     const [currentDate, setCurrentDate] = useState(formatDate(new Date()));
     const [visibleTooltip, setVisibleTooltip] = useState({});
     const [items, setItems] = useState([]);
@@ -65,7 +111,6 @@ export default function Tickets() {
     const [dateOrder, setDateOrder] = useState('');
     const [clientName, setClientName] = useState('');
     const [employee, setEmployee] = useState('');
-    const [branchId, setBranchId] = useState('');
     const [folio, setFolio] = useState('');
     const [subtotal, setSubtotal] = useState(0);
     const [discount, setDiscount] = useState(0);
@@ -80,7 +125,6 @@ export default function Tickets() {
         const username = cognitoUserSession.idToken.payload["cognito:username"];
         const userData = getStorageValue(`user_${username}`);
         setEmployee(userData?.nombre || '');
-        setBranchId(userData?.idsucursal ?? userData?.idSucursal ?? '');
     }, [cognitoUserSession]);
 
     useEffect(() => {
@@ -92,6 +136,78 @@ export default function Tickets() {
             queueTicketPrint();
         }
     }, [paymentType, folio]);
+
+    // Vender una cotizacion: sus renglones con sus precios, y la existencia de
+    // hoy en la sucursal. Los conceptos libres entran como renglones nuevos.
+    useEffect(() => {
+        if (!cotizacionPedida || !branchId || folio) return;
+        let vigente = true;
+        leerCotizacion(cotizacionPedida)
+            .then((cot) => {
+                if (!vigente) return;
+                const estado = estadoCotizacion(cot);
+                if (estado !== 'vigente') {
+                    setAvisoCotizacion({ error: t(`panel.tickets.quoteNotSellable.${estado}`, { folio: cot.folio }) });
+                    return;
+                }
+                let siguiente = 1;
+                const fuera = [];
+                const renglones = cot.conceptos.flatMap((c) => {
+                    const precio = redondear(c.precio);
+                    const base = {
+                        descripcion: c.descripcion,
+                        precio,
+                        cantidad: c.cantidad,
+                        monto: redondear(precio * c.cantidad),
+                        aIva: (precio / 1.16).toFixed(2),
+                        isPedido: false,
+                    };
+                    if (!c.num_parte) {
+                        const refaccion = `NEW-${siguiente}`;
+                        siguiente += 1;
+                        return [{ ...base, refaccion, localizacion: '', isSeminew: false, isEditable: true }];
+                    }
+                    if (c.existencia === null || c.existencia === undefined) {
+                        fuera.push(c.num_parte);
+                        return [];
+                    }
+                    return [{
+                        ...base,
+                        idsucursal: branchId,
+                        sucursal: branch.label,
+                        refaccion: c.num_parte,
+                        localizacion: c.localizacion || '',
+                        existencia: Number(c.existencia),
+                    }];
+                });
+                setGlobalIdCounter(siguiente);
+                setItems(renglones);
+                updateTotals(renglones, discount);
+                setClientName(cot.cliente || '');
+                setPhone(cot.telefono || '');
+                setEmail(cot.email || '');
+                setCotizacion({ id: cot.idcotizacion, folio: cot.folio, cliente: cot.cliente, ligada: false });
+                setAvisoCotizacion(fuera.length
+                    ? { error: t('panel.tickets.quoteMissing', { parts: fuera.join(', ') }) }
+                    : null);
+            })
+            .catch((error) => {
+                if (vigente) setAvisoCotizacion({ error: error.message || t('panel.tickets.quoteLoadError') });
+            });
+        return () => { vigente = false; };
+        // Se carga una vez por cotizacion y sucursal; despues el ticket es del empleado.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [cotizacionPedida, branchId]);
+
+    // Con folio, la cotizacion queda vendida en ese ticket.
+    useEffect(() => {
+        if (!folio || !cotizacion || cotizacion.ligada) return;
+        setCotizacion((prev) => ({ ...prev, ligada: true }));
+        ligarVentaACotizacion(cotizacion.id, folio).catch((error) => {
+            console.error('No se pudo ligar la venta a la cotizacion:', error);
+            setAvisoCotizacion({ error: t('panel.tickets.quoteLinkError', { folio: cotizacion.folio, sale: folio }) });
+        });
+    }, [folio, cotizacion, t]);
 
     const handlePrint = useReactToPrint({
         contentRef: componentRef,
@@ -110,13 +226,12 @@ export default function Tickets() {
     const handleGenerateFolioAndPrint = async () => {
         const username = cognitoUserSession.idToken.payload["cognito:username"];
         const userData = getStorageValue(`user_${username}`);
-        const resolvedBranchId = userData?.idsucursal ?? userData?.idSucursal ?? null;
 
         const sale_data = {
             fecha_venta: new Date().toISOString().split('T')[0],
             total_venta: total.toFixed(2),
             idusuario: userData?.idusuario || 1,
-            idsucursal: resolvedBranchId,
+            idsucursal: branchId,
             status: 'A',
             idmetodo: paymentType,
             telefono: phone,
@@ -143,13 +258,14 @@ export default function Tickets() {
 
         try {
             if (!folio) {
-                const generatedFolio = await fetchNewSale(sale_data);
+                const generatedFolio = await fetchNewSale(sale_data, t);
                 if (generatedFolio) {
                     setFolio(generatedFolio);
                 }
             }
         } catch (error) {
-            alert("Error generating folio:", error);
+            console.error('Error generating folio:', error);
+            alert(t('panel.tickets.folioError'));
         }
     };
 
@@ -307,7 +423,7 @@ export default function Tickets() {
     const manualRowsIncomplete = items.some(
         item => item.isEditable && (item.descripcion.trim() === '' || Number(item.precio) <= 0)
     );
-    const canCompleteSale = !(hasPedido || ceroExistencia || stockExceeded || ceroMonto || ceroTotal || ceroItems || manualRowsIncomplete);
+    const canCompleteSale = Boolean(branchId) && !(hasPedido || ceroExistencia || stockExceeded || ceroMonto || ceroTotal || ceroItems || manualRowsIncomplete);
     const validaTextArea = hasPedido ? 'block' : 'hidden';
     const validaHiddenLista = ceroItems ? 'hidden' : 'block';
 
@@ -315,7 +431,7 @@ export default function Tickets() {
         {
             icon: HiOutlineViewGridAdd,
             btnconf: `relative blue-circle-button tooltip-button`,
-            label: 'Agregar',
+            label: t('panel.tickets.addRow'),
             id: 'addrow',
             path: '',
             event: handleRowData
@@ -323,7 +439,7 @@ export default function Tickets() {
         {
             icon: LiaListAlt,
             btnconf: `relative blue-circle-button tooltip-button ${validaHiddenLista}`,
-            label: 'Listado',
+            label: t('panel.tickets.list'),
             id: 'list',
             path: '',
             event: handlelistPrint
@@ -334,7 +450,7 @@ export default function Tickets() {
         baseButtonConfigs.push({
             icon: IoTicket,
             btnconf: `relative p-3 m-1 rounded-full shadow hover:shadow-xl bg-amber-500 color-cultured cursor-pointer inline-block tooltip-button`,
-            label: 'Ticket',
+            label: t('panel.tickets.ticket'),
             id: 'print',
             path: '',
             event: handleOnlyPrint
@@ -344,7 +460,7 @@ export default function Tickets() {
     const pedidoButton = {
         icon: IoBagAdd,
         btnconf: `relative p-3 m-1 rounded-full shadow hover:shadow-xl bg-amber-500 color-cultured cursor-pointer inline-block tooltip-button`,
-        label: 'Pedido',
+        label: t('panel.site.statusOrder'),
         id: 'add',
         path: '',
         event: handleClientData
@@ -356,40 +472,67 @@ export default function Tickets() {
         {
             icon: IoTicket,
             btnconf: `relative gray-circle-button tooltip-button`,
-            label: 'Reimprimir ticket',
+            label: t('panel.tickets.reprint'),
             id: 'print',
             event: queueTicketPrint
         },
         {
             icon: MdAutorenew,
             btnconf: `relative green-circle-button tooltip-button`,
-            label: 'Nueva venta',
+            label: t('panel.tickets.newSale'),
             id: 'new',
-            event: () => window.location.reload()
+            // Despues de vender una cotizacion, la venta nueva ya no la trae.
+            event: () => (cotizacionPedida
+                ? window.location.assign(`/productivity?load=tickets&lang=${searchParams.get('lang') || 'es'}`)
+                : window.location.reload())
         }
     ];
 
     return (
-        <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-card))] via-text-[rgb(var(--color-bg))] to-[rgb(var(--color-galaxy))] backdrop-blur-md pt-28 overflow-x-hidden">
+        <div className="bg-gradient-to-b min-h-screen from-[rgb(var(--color-card))] via-text-[rgb(var(--color-bg))] to-[rgb(var(--color-galaxy))] backdrop-blur-md pt-20 lg:pt-8 overflow-x-hidden">
             <Title
-                title='Genera tickets para clientes'
+                title={t('panel.tickets.title')}
                 icon={MdSell}
-                back='Volver al panel'
+                back={t('panel.common.back')}
                 path='/productivity'
             />
             <div>
                 <div className="mx-auto max-w-[1700px] xl:px-8 mt-5 overflow-hidden">
+                    {(cotizacion || avisoCotizacion) && (
+                        <div className="mx-2 mb-2 space-y-2">
+                            {cotizacion && (
+                                <p className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-400/20 px-4 py-2.5 text-sm font-semibold">
+                                    <MdRequestQuote className="size-5 shrink-0" aria-hidden="true" />
+                                    {folio
+                                        ? t('panel.tickets.quoteSold', { folio: cotizacion.folio, sale: folio })
+                                        : t('panel.tickets.quoteSelling', { folio: cotizacion.folio, customer: cotizacion.cliente })}
+                                </p>
+                            )}
+                            {avisoCotizacion?.error && (
+                                <p role="alert" className="rounded-xl bg-[rgb(var(--color-error))]/15 px-4 py-2.5 text-sm font-semibold">
+                                    {avisoCotizacion.error}
+                                </p>
+                            )}
+                        </div>
+                    )}
                     <div className="grid grid-cols-1 lg:grid-cols-3 mx-auto gap-x-7 gap-y-6 lg:mx-0 px-2">
                         <div className= {`lg:rounded-2xl my-5 pt-2 shadow shadow-[rgb(var(--color-gray-base))] w-full max-w-[520px] mx-auto overflow-hidden rounded-xl ${folio ? 'bg-stone-500' : 'bg-[rgb(var(--color-gray))]' }`}>
-                            <FindProducts
-                                onAddProduct={handleAddProduct}
-                                onRemoveProduct={handleRemoveProduct}
-                                addedItems={items}
-                                folio={folio}
-                                includePendingProducts={false}
-                                includeWebBranch={false}
-                                allowedSearchTypes={['Descripcion', 'Parte', 'Localizacion']}
-                            />
+                            {branch ? (
+                                <FindProducts
+                                    branch={branch}
+                                    onAddProduct={handleAddProduct}
+                                    onRemoveProduct={handleRemoveProduct}
+                                    addedItems={items}
+                                    folio={folio}
+                                    includePendingProducts={false}
+                                    includeWebBranch
+                                    allowedSearchTypes={['Descripcion', 'Parte', 'Localizacion']}
+                                />
+                            ) : (
+                                <p role="status" className="p-6 text-center text-sm">
+                                    {cuenta ? t('panel.tickets.noBranch') : t('panel.quotes.loading')}
+                                </p>
+                            )}
                         </div>
                         <div className='grid-cols-1 lg:col-span-2 w-auto 2xl:flex'>
                             <TableSales

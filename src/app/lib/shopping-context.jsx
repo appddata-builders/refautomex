@@ -8,6 +8,7 @@ import React, {
     useMemo,
     useCallback,
 } from 'react';
+import { medir } from '@/app/lib/metricas';
 
 const ShoppingContext = createContext();
 const MIN_QTY = 1;
@@ -49,6 +50,7 @@ export const ShoppingProvider = ({ children }) => {
 
     const addToCart = useCallback((product, quantity = MIN_QTY) => {
         const safeQuantity = Math.max(MIN_QTY, Number(quantity) || MIN_QTY);
+        medir('carrito');
         setCart((currentCart) => {
             const index = currentCart.findIndex((item) => item.num_parte === product.num_parte);
             if (index !== -1) {

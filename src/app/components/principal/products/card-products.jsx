@@ -1,597 +1,700 @@
 'use client';
 
-import { useState, useEffect, useMemo, Fragment } from 'react';
-import { useTranslation } from 'react-i18next';
-import { motion, Variants } from 'framer-motion';
-import { CgMoreO } from 'react-icons/cg';
-import { MdOutlineViewInAr, MdDelete } from 'react-icons/md';
-import { FaCircleMinus, FaCirclePlus } from 'react-icons/fa6';
-import { createPortal } from 'react-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  FaBagShopping,
+  FaCheck,
+  FaChevronDown,
+  FaChevronLeft,
+  FaChevronRight,
+  FaMagnifyingGlass,
+  FaSliders,
+  FaXmark,
+} from 'react-icons/fa6';
+import { PiCarProfileFill, PiMagnifyingGlassBold } from 'react-icons/pi';
 import Spinner from '@/app/components/principal/spinner';
-import ProductOverview from '@/app/components/principal/products/product-overview';
+import ProductCard, { displayGrupo, normalizeGrupo } from '@/app/components/principal/products/product-card';
+import ProductDetailsModal from '@/app/components/principal/products/product-details-modal';
+import VehicleGarage from '@/app/components/principal/vehicle-garage';
+import PopPortal from '@/app/lib/pop-portal';
+import { carritoUi } from '@/app/lib/carrito-ui';
+import { conOferta, useOfertas } from '@/app/lib/ofertas-tienda';
+import { parseProductRoutes } from '@/app/lib/product-images';
 import { useCart } from '@/app/lib/shopping-context';
-import { buildApiUrl } from '@/app/lib/refautomex-api';
-import '@/app/translations/i18next-translation';
+import { escucharVehiculo, useVehiculo } from '@/app/lib/use-vehiculo';
+import { etiquetaCorta, etiquetaVehiculo, vehiculoAParametro, vehiculoDeParametro } from '@/app/lib/vehiculos';
+import { useTranslation } from '@/app/lib/text/text-provider';
 
-const GROUP_PAGE_SIZE = 16;
+/**
+ * Productos, con el catalogo de ztellarcar (components/shop/catalog.tsx): barra
+ * de busqueda fija con el orden y el carrito, filtros activos como fichas,
+ * panel con Mi vehiculo, casillas de Departamento y Tipo de pieza (con cuantos
+ * hay) e interruptores, y paginas de POR_PAGINA. En el celular los filtros
+ * salen en una hoja desde abajo.
+ *
+ * Con la lista de DAPESA son mas de 140 mil productos: cada cambio de filtro
+ * pide una pagina a /api/catalogo (lib/catalogo-web-db.js), que tambien cuenta
+ * las casillas. Los filtros viven en la URL (q, cat, sub, oferta, foto, orden,
+ * pagina, vehiculo) para compartir el enlace; ?grupo= de los enlaces viejos
+ * del inicio sigue sirviendo.
+ */
 
-const gridVariants = {
-  hidden: { opacity: 0, y: 40 },
-  show: {
-    opacity: 1,
-    y: 0,
-    transition: { staggerChildren: 0.015, duration: 0.4 },
-  },
-};
+const POR_PAGINA = 24;
+const ORDENES = ['relevancia', 'precio-asc', 'precio-desc', 'nombre'];
+const TIPOS_A_LA_VISTA = 10;
 
-const cardVariants = {
-  hidden: { opacity: 0, y: 30, scale: 0.9, rotate: -1 },
-  show: (i) => ({
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    rotate: 0,
-    transition: {
-      delay: i * 0.0005,
-      duration: 0.05,
-      ease: [0.25, 0.8, 0.5, 1],
-      type: 'spring',
-      stiffness: 500,
-      damping: 8,
+// Primero las de ztellarcar (las del catalogo de Optimo), en su orden; despues
+// los grupos propios de refautomex.
+const ORDEN_DEPARTAMENTOS = [
+  'suspensión', 'dirección', 'mazas y baleros', 'frenos', 'clutch', 'motor', 'filtros', 'enfriamiento',
+  'iluminación', 'carrocería', 'eléctrico', 'transmisión', 'accesorios', 'industrial',
+];
+
+const lista = (valor) => String(valor ?? '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 30);
+
+const FILTROS_VACIOS = { q: '', deps: [], tipos: [], oferta: false, foto: false, orden: 'relevancia', pagina: 1 };
+
+const leerUrl = () => {
+  const p = new URLSearchParams(window.location.search);
+  const deps = lista(p.get('cat')).map(normalizeGrupo);
+  // Enlaces viejos del inicio: ?grupo=Motor.
+  if (p.get('grupo')) deps.push(normalizeGrupo(p.get('grupo')));
+  const orden = p.get('orden');
+  return {
+    filtros: {
+      q: (p.get('q') ?? '').slice(0, 120),
+      deps: [...new Set(deps)],
+      tipos: lista(p.get('sub')),
+      oferta: p.get('oferta') === '1',
+      foto: p.get('foto') === '1',
+      orden: ORDENES.includes(orden) ? orden : 'relevancia',
+      pagina: Math.max(1, Math.floor(Number(p.get('pagina')) || 1)),
     },
-  }),
+    vehiculo: vehiculoDeParametro(p.get('vehiculo')),
+  };
 };
 
-const PREFERRED_ORDER = ['motor', 'direction', 'collision', 'electrical', 'brakes', 'accessories'];
-const MIN_QTY = 1;
-const MAX_QTY = 20;
-
-function normalizeGrupo(grupo) {
-  return (grupo || '').toLowerCase().trim();
-}
-
-function displayGrupo(grupo) {
-  const g = normalizeGrupo(grupo);
-  if (!g) return 'Sin grupo';
-  return g.charAt(0).toUpperCase() + g.slice(1);
-}
-
-const coerceQuantity = (value) => {
-  const num = Number(value);
-  if (Number.isNaN(num)) return MIN_QTY;
-  return Math.min(Math.max(num, MIN_QTY), MAX_QTY);
+const escribirUrl = (f, vehiculo) => {
+  const p = new URLSearchParams();
+  const lang = new URLSearchParams(window.location.search).get('lang');
+  if (lang) p.set('lang', lang);
+  if (f.q) p.set('q', f.q);
+  if (f.deps.length) p.set('cat', f.deps.join(','));
+  if (f.tipos.length) p.set('sub', f.tipos.join(','));
+  if (f.oferta) p.set('oferta', '1');
+  if (f.foto) p.set('foto', '1');
+  if (f.orden !== 'relevancia') p.set('orden', f.orden);
+  if (f.pagina > 1) p.set('pagina', String(f.pagina));
+  if (vehiculo) p.set('vehiculo', vehiculoAParametro(vehiculo));
+  const texto = p.toString();
+  window.history.replaceState(null, '', `${window.location.pathname}${texto ? `?${texto}` : ''}`);
 };
 
-function useCategories(products) {
-  const set = new Set(products.map(p => normalizeGrupo(p.grupo)).filter(Boolean));
-  const arr = Array.from(set);
-  return arr.sort((a, b) => {
-    const ia = PREFERRED_ORDER.indexOf(a);
-    const ib = PREFERRED_ORDER.indexOf(b);
-    if (ia === -1 && ib === -1) return a.localeCompare(b);
-    if (ia === -1) return 1;
-    if (ib === -1) return -1;
-    return ia - ib;
+// Las paginas ya vistas y la siguiente, que se pide antes de que la toquen:
+// un minuto en memoria, asi pasar de pagina (o volver) no espera al servidor.
+// Las consultas van con los parametros ordenados para que la misma pagina
+// tenga siempre la misma llave.
+const VIDA_PAGINA_MS = 60_000;
+const MAX_PAGINAS_GUARDADAS = 40;
+const paginasGuardadas = new Map();
+
+const conPagina = (consulta, n) => {
+  const p = new URLSearchParams(consulta);
+  if (n > 1) p.set('pagina', String(n));
+  else p.delete('pagina');
+  p.sort();
+  return p.toString();
+};
+
+/** Lo de `consulta` si ya llego, para pintarlo sin esperar; si no, null. */
+const paginaLista = (consulta) => {
+  const hit = paginasGuardadas.get(consulta);
+  return hit && Date.now() - hit.en < VIDA_PAGINA_MS ? hit.datos : null;
+};
+
+/** La pagina de `consulta` (/api/catalogo): una sola peticion aunque se pida varias veces. */
+const pedirPagina = (consulta) => {
+  const hit = paginasGuardadas.get(consulta);
+  if (hit && Date.now() - hit.en < VIDA_PAGINA_MS) return hit.promesa;
+  paginasGuardadas.delete(consulta);
+  if (paginasGuardadas.size >= MAX_PAGINAS_GUARDADAS) paginasGuardadas.delete(paginasGuardadas.keys().next().value);
+  const entrada = { en: Date.now(), datos: null, promesa: null };
+  entrada.promesa = fetch(`/api/catalogo?${consulta}`, { headers: { Accept: 'application/json' } })
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`Error ${response.status}: ${response.statusText}`);
+      const datos = await response.json();
+      entrada.datos = {
+        ...datos,
+        consulta,
+        // `rutas` llega como array desde Postgres (json_agg) y como string
+        // JSON desde el MySQL original: parseProductRoutes acepta las dos.
+        productos: (datos.productos ?? []).map((p) => ({ ...p, precio: Number(p.precio), rutasParsed: parseProductRoutes(p.rutas) })),
+      };
+      return entrada.datos;
+    });
+  // Un error no se queda guardado: Reintentar vuelve a pedirla.
+  entrada.promesa.catch(() => {
+    if (paginasGuardadas.get(consulta) === entrada) paginasGuardadas.delete(consulta);
   });
-}
+  paginasGuardadas.set(consulta, entrada);
+  return entrada.promesa;
+};
 
-export default function CardProducts({ showSearchBar = true }) {
-  const multimediaSrc = process.env.NEXT_PUBLIC_S3 || '';
-  const { t } = useTranslation();
-
-  const [products, setProducts] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+export default function CardProducts() {
+  const { t, i18n } = useTranslation();
+  const lang = i18n?.language || 'es';
+  const [respuesta, setRespuesta] = useState(null);
   const [error, setError] = useState(null);
-
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedSection, setSelectedSection] = useState('Todos');
-  const [groupPages, setGroupPages] = useState({});
-  const [hasAnimated, setHasAnimated] = useState(false);
-
-  const [showModal, setShowModal] = useState(false);
-  const [prodOverview, setProdOverview] = useState(null);
-  const [quantities, setQuantities] = useState({});
-  const [isMobile, setIsMobile] = useState(false);
   const [refreshIndex, setRefreshIndex] = useState(0);
-  const [isModalMounted, setIsModalMounted] = useState(false);
+  const [detalle, setDetalle] = useState(null);
+  const [filtros, setFiltros] = useState(FILTROS_VACIOS);
+  const [vehiculo, setVehiculo] = useState(null);
+  const [listo, setListo] = useState(false);
+  const [hojaAbierta, setHojaAbierta] = useState(false);
+  const [garajeAbierto, setGarajeAbierto] = useState(false);
+  const vehiculoGuardado = useVehiculo();
+  const { totalUnits } = useCart();
+  // Una marca justo antes de la barra: cuando sale por arriba, la barra ya esta pegada.
+  const marca = useRef(null);
+  const [pegada, setPegada] = useState(false);
+  // La busqueda va al servidor: se espera a que deje de escribir.
+  const [busqueda, setBusqueda] = useState('');
+  useEffect(() => {
+    const espera = setTimeout(() => setBusqueda(filtros.q.trim()), 300);
+    return () => clearTimeout(espera);
+  }, [filtros.q]);
 
-  const { cart, addToCart, removeFromCart } = useCart();
+  // Lo que esta en una promocion vigente se pinta y se agrega con su precio
+  // de oferta (el mismo que cobra create-checkout-session).
+  const { porParte, desfase } = useOfertas();
+
+  // Los filtros salen de la URL al abrir y se escriben en ella al cambiar.
+  useEffect(() => {
+    const leido = leerUrl();
+    setFiltros(leido.filtros);
+    setBusqueda(leido.filtros.q.trim());
+    setVehiculo(leido.vehiculo);
+    setListo(true);
+  }, []);
+  useEffect(() => {
+    if (listo) escribirUrl(filtros, vehiculo);
+  }, [filtros, vehiculo, listo]);
+
+  // Una pagina del catalogo con sus casillas (/api/catalogo). Si ya esta en
+  // memoria se pinta de inmediato; si no, al cambiar de pagina salen
+  // esqueletos y al cambiar un filtro se queda la anterior, atenuada.
+  const consulta = useMemo(() => {
+    const p = new URLSearchParams();
+    if (busqueda) p.set('q', busqueda);
+    if (filtros.deps.length) p.set('cat', filtros.deps.join(','));
+    if (filtros.tipos.length) p.set('sub', filtros.tipos.join(','));
+    if (filtros.oferta) p.set('oferta', '1');
+    if (filtros.foto) p.set('foto', '1');
+    if (filtros.orden !== 'relevancia') p.set('orden', filtros.orden);
+    if (filtros.pagina > 1) p.set('pagina', String(filtros.pagina));
+    if (vehiculo) p.set('vehiculo', vehiculoAParametro(vehiculo));
+    p.sort();
+    return p.toString();
+  }, [busqueda, filtros.deps, filtros.tipos, filtros.oferta, filtros.foto, filtros.orden, filtros.pagina, vehiculo]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    let isMounted = true;
-
-    const fetchProducts = async () => {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const response = await fetch(buildApiUrl('/getProducts'), {
-          signal: controller.signal,
-          cache: 'no-store',
-          headers: {
-            Accept: 'application/json, text/plain, */*',
-          },
-        });
-        if (!response.ok) {
-          throw new Error(`Error ${response.status}: ${response.statusText}`);
-        }
-        const payload = await response.json();
-        if (!isMounted) return;
-        const raw = payload?.[0] ?? [];
-        const parsed = raw.map(p => ({
-          ...p,
-          rutasParsed: (() => {
-            try {
-              const arr = JSON.parse(p.rutas || '[]');
-              return Array.isArray(arr) ? arr : [];
-            } catch {
-              return [];
-            }
-          })(),
-        }));
-        setProducts(parsed);
-      } catch (err) {
-        if (controller.signal.aborted) return;
+    if (!listo) return undefined;
+    let vigente = true;
+    setError(null);
+    pedirPagina(consulta)
+      .then((datos) => {
+        if (!vigente) return;
+        setRespuesta(datos);
+        // La siguiente se pide ya: "siguiente" no espera al servidor.
+        if (datos.pagina < datos.paginas) pedirPagina(conPagina(consulta, datos.pagina + 1));
+      })
+      .catch((err) => {
+        if (!vigente) return;
         console.error('Error fetching products:', err);
-        if (isMounted) setError(err);
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    };
-    fetchProducts();
-
-    return () => {
-      isMounted = false;
-      controller.abort();
-    };
-  }, [refreshIndex]);
-
-  const categories = useCategories(products);
-
-  const source = useMemo(() => {
-    const term = searchTerm.toLowerCase();
-    const bySection = selectedSection === 'Todos'
-      ? products
-      : products.filter(p => normalizeGrupo(p.grupo) === normalizeGrupo(selectedSection));
-    return bySection.filter(p => p.descripcion.toLowerCase().includes(term)).sort((a, b) => a.descripcion.localeCompare(b.descripcion));
-  }, [products, searchTerm, selectedSection]);
-
-  const groupedItems = useMemo(() => {
-    const categoryOrder = categories;
-    const map = new Map();
-    source.forEach((product) => {
-      const key = normalizeGrupo(product.grupo) || 'otros';
-      if (!map.has(key)) {
-        map.set(key, {
-          key,
-          label: displayGrupo(product.grupo),
-          items: [],
-        });
-      }
-      map.get(key).items.push(product);
-    });
-    return Array.from(map.values()).sort((a, b) => {
-      const ia = categoryOrder.indexOf(a.key);
-      const ib = categoryOrder.indexOf(b.key);
-      if (ia === -1 && ib === -1) return a.label.localeCompare(b.label);
-      if (ia === -1) return 1;
-      if (ib === -1) return -1;
-      return ia - ib;
-    });
-  }, [source, categories]);
-  useEffect(() => { setGroupPages({}); }, [searchTerm, selectedSection]);
-
-  const handleOpenOverview = (p) => {
-    setProdOverview({ ...p, images: p.rutasParsed });
-    setShowModal(true);
-  };
-  const handleCloseModal = () => {
-    setShowModal(false);
-    setProdOverview(null);
-  };
-  useEffect(() => {
-    document.body.classList.toggle('overflow-hidden', showModal);
-    return () => { document.body.classList.remove('overflow-hidden'); };
-  }, [showModal]);
-
-  useEffect(() => {
-    setIsModalMounted(true);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const detectMobile = () => setIsMobile(window.innerWidth < 640);
-    detectMobile();
-    window.addEventListener('resize', detectMobile);
-    return () => window.removeEventListener('resize', detectMobile);
-  }, []);
-
-  useEffect(() => {
-    if (!products.length) return;
-    setQuantities((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      products.forEach((product) => {
-        if (next[product.num_parte] === undefined) {
-          next[product.num_parte] = MIN_QTY;
-          changed = true;
-        }
+        setError(err);
       });
-      return changed ? next : prev;
-    });
-  }, [products]);
+    return () => { vigente = false; };
+  }, [consulta, listo, refreshIndex]);
+
+  // Lo que se pinta: la pagina pedida si ya llego; si no, la anterior.
+  const lista = listo ? paginaLista(consulta) : null;
+  const mostrada = lista ?? respuesta;
+  const cargando = !lista && !error;
+  // Otra pagina que aun no llega: esqueletos, no los productos de la anterior.
+  const esperandoPagina = cargando && mostrada !== null && mostrada.pagina !== filtros.pagina;
 
   useEffect(() => {
-    if (!cart.length) return;
-    setQuantities((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      cart.forEach((item) => {
-        const qty = item.quantity || MIN_QTY;
-        if (next[item.num_parte] !== qty) {
-          next[item.num_parte] = qty;
-          changed = true;
-        }
-      });
-      return changed ? next : prev;
-    });
-  }, [cart]);
-
-  const handleIncrement = (id) => {
-    setQuantities((prev) => {
-      const current = coerceQuantity(prev[id]);
-      if (current >= MAX_QTY) return prev;
-      return { ...prev, [id]: current + 1 };
-    });
-  };
-
-  const handleDecrement = (id) => {
-    setQuantities((prev) => {
-      const current = coerceQuantity(prev[id]);
-      if (current <= MIN_QTY) return prev;
-      return { ...prev, [id]: current - 1 };
-    });
-  };
-
-  const handleQuantityInputChange = (id, value) => {
-    if (value === '') {
-      setQuantities((prev) => ({ ...prev, [id]: '' }));
-      return;
-    }
-    const num = Number(value);
-    if (!Number.isNaN(num) && num >= MIN_QTY && num <= MAX_QTY) {
-      setQuantities((prev) => ({ ...prev, [id]: num }));
-    }
-  };
-
-  const handleQuantityBlur = (id, value) => {
-    setQuantities((prev) => ({
-      ...prev,
-      [id]: coerceQuantity(value),
-    }));
-  };
-
-  const handleAddProduct = (product) => {
-    const qty = coerceQuantity(quantities[product.num_parte]);
-    addToCart(product, qty);
-    setQuantities((prev) => ({ ...prev, [product.num_parte]: qty }));
-  };
-
-  const handleRemoveProduct = (product) => {
-    removeFromCart(product);
-    setQuantities((prev) => ({ ...prev, [product.num_parte]: MIN_QTY }));
-  };
-
-  if (isLoading) return <Spinner />;
-  if (error) {
-    return (
-      <div className="px-6 py-20 text-center text-[rgb(var(--color-text))] space-y-4">
-        <p className="text-lg font-semibold">{t('common.error', { defaultValue: 'An error occurred while loading products.' })}</p>
-        {error?.message && (
-          <p className="text-sm text-[rgb(var(--color-text))]/70 break-words">
-            {error.message}
-          </p>
-        )}
-        <button
-          type="button"
-          onClick={() => setRefreshIndex((prev) => prev + 1)}
-          className="inline-flex items-center rounded-full bg-[rgb(var(--color-text))] px-6 py-2 text-sm font-semibold text-[rgb(var(--color-card))] shadow shadow-[rgb(var(--color-med))]/70 hover:opacity-90 transition"
-        >
-          {t('common.retry', { defaultValue: 'Reintentar' })}
-        </button>
-      </div>
+    const nodo = marca.current;
+    if (!nodo) return undefined;
+    // La barra se pega a 96px (top-24): la marca ya paso por arriba de esa linea.
+    const observador = new IntersectionObserver(
+      ([entrada]) => setPegada(!entrada.isIntersecting && entrada.boundingClientRect.top < 97),
+      { rootMargin: '-97px 0px 0px 0px' }
     );
-  }
+    observador.observe(nodo);
+    return () => observador.disconnect();
+  }, [mostrada === null]);
 
-  const animationDisabled = isMobile;
-  let animationCounter = 0;
-  const GridComponent = animationDisabled ? 'div' : motion.div;
-  const CardComponent = animationDisabled ? 'div' : motion.div;
-  const ImageWrapper = animationDisabled ? 'div' : motion.div;
-  const ProductImage = animationDisabled ? 'img' : motion.img;
-  const ActionButton = animationDisabled ? 'button' : motion.button;
+  // El boton "Vehiculo" del menu cambia el auto con la pagina ya abierta.
+  useEffect(() => escucharVehiculo((nuevo) => {
+    setVehiculo(nuevo);
+    setFiltros((f) => ({ ...f, pagina: 1 }));
+  }), []);
+
+  const cambiar = (parche) => setFiltros((f) => ({ ...f, pagina: 1, ...parche }));
+  const alternar = (valores, valor) => (valores.includes(valor) ? valores.filter((v) => v !== valor) : [...valores, valor]);
+  const cambiarVehiculo = (nuevo) => {
+    setVehiculo(nuevo);
+    setFiltros((f) => ({ ...f, pagina: 1 }));
+  };
+
+  // Las casillas cuentan en el servidor: departamentos con busqueda, auto e
+  // interruptores; tipos, ademas, con los departamentos elegidos.
+  const departamentos = useMemo(() => {
+    const cuenta = new Map((mostrada?.departamentos ?? []).map((d) => [d.valor, {
+      valor: d.valor,
+      etiqueta: d.valor === 'otros' ? t('catalog.others') : displayGrupo(d.grupo ?? d.valor),
+      cuantos: d.n,
+    }]));
+    filtros.deps.forEach((d) => { if (!cuenta.has(d)) cuenta.set(d, { valor: d, etiqueta: displayGrupo(d), cuantos: 0 }); });
+    const lugar = (v) => (ORDEN_DEPARTAMENTOS.indexOf(v) === -1 ? 99 : ORDEN_DEPARTAMENTOS.indexOf(v));
+    return [...cuenta.values()].sort((a, b) => lugar(a.valor) - lugar(b.valor) || b.cuantos - a.cuantos);
+  }, [mostrada, filtros.deps, t]);
+
+  const tipos = useMemo(() => {
+    const cuenta = new Map((mostrada?.tipos ?? []).map((tp) => [tp.valor, { valor: tp.valor, etiqueta: tp.valor, cuantos: tp.n }]));
+    filtros.tipos.forEach((s) => { if (!cuenta.has(s)) cuenta.set(s, { valor: s, etiqueta: s, cuantos: 0 }); });
+    return [...cuenta.values()].sort((a, b) => b.cuantos - a.cuantos || a.etiqueta.localeCompare(b.etiqueta, 'es'));
+  }, [mostrada, filtros.tipos]);
+
+  const total = mostrada?.total ?? 0;
+  const paginas = mostrada?.paginas ?? 1;
+  const pagina = Math.min(filtros.pagina, paginas);
+  const visibles = useMemo(() => (mostrada?.productos ?? []).map((product) => conOferta(product, porParte)), [mostrada, porParte]);
+
+  const irAPagina = (n) => {
+    setFiltros((f) => ({ ...f, pagina: n }));
+    // A la marca, no a la barra: pegada (sticky) la barra ya "se ve" y
+    // scrollIntoView no movia nada; la pagina nueva quedaba arriba, fuera de vista.
+    marca.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const etiquetaDep = (valor) => departamentos.find((d) => d.valor === valor)?.etiqueta ?? displayGrupo(valor);
+  const fichas = [
+    ...(vehiculo ? [{ clave: 'veh', texto: t('catalog.forVehicle', { vehicle: etiquetaVehiculo(vehiculo) }), quitar: () => cambiarVehiculo(null) }] : []),
+    ...filtros.deps.map((d) => ({ clave: `d-${d}`, texto: etiquetaDep(d), quitar: () => cambiar({ deps: filtros.deps.filter((x) => x !== d), tipos: [] }) })),
+    ...filtros.tipos.map((s) => ({ clave: `s-${s}`, texto: s, quitar: () => cambiar({ tipos: filtros.tipos.filter((x) => x !== s) }) })),
+    ...(filtros.oferta ? [{ clave: 'oferta', texto: t('catalog.chipSale'), quitar: () => cambiar({ oferta: false }) }] : []),
+    ...(filtros.foto ? [{ clave: 'foto', texto: t('catalog.chipPhoto'), quitar: () => cambiar({ foto: false }) }] : []),
+    ...(filtros.q ? [{ clave: 'q', texto: `“${filtros.q}”`, quitar: () => cambiar({ q: '' }) }] : []),
+  ];
+  const limpiarTodo = () => {
+    setFiltros(FILTROS_VACIOS);
+    setVehiculo(null);
+  };
+  const conteo = t(total === 1 ? 'catalog.resultsOne' : 'catalog.resultsMany', { count: total.toLocaleString('es-MX') });
+
+  const reintentar = () => setRefreshIndex((prev) => prev + 1);
+  if (!mostrada) return error ? <AvisoError error={error} onReintentar={reintentar} /> : <Spinner />;
+
+  const panel = (
+    <PanelFiltros
+      filtros={filtros}
+      vehiculo={vehiculo}
+      vehiculoGuardado={vehiculoGuardado}
+      departamentos={departamentos}
+      tipos={tipos}
+      mostrarTipos={(filtros.deps.length > 0 || filtros.tipos.length > 0 || Boolean(filtros.q) || Boolean(vehiculo)) && tipos.length > 1}
+      lang={lang}
+      onDepartamento={(v) => cambiar({ deps: alternar(filtros.deps, v), tipos: [] })}
+      onTipo={(v) => cambiar({ tipos: alternar(filtros.tipos, v) })}
+      onOferta={(v) => cambiar({ oferta: v })}
+      onFoto={(v) => cambiar({ foto: v })}
+      onOrden={(v) => cambiar({ orden: v })}
+      onVehiculo={cambiarVehiculo}
+      onAgregarVehiculo={() => setGarajeAbierto(true)}
+    />
+  );
 
   return (
-    <section className="relative isolate py-24 sm:py-32 bg-[rgb(var(--color-card))]">
-      <div className="absolute inset-0 -z-10 bg-linear-to-br from-[rgb(var(--color-card))] via-[rgb(var(--color-gray))] to-[rgb(var(--color-bg))]" />
-      <svg aria-hidden="true" className="absolute inset-0 -z-10 h-full w-full stroke-[0.5] stroke-[rgb(var(--color-text))]/10">
-        <defs>
-          <pattern id="grid-pattern" width={200} height={200} patternUnits="userSpaceOnUse">
-            <path d="M100 200V0.5M0.5 0.5H200" fill="none" />
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill="url(#grid-pattern)" />
-      </svg>
-
-      <div className="mx-auto max-w-7xl px-6 lg:px-8 text-center">
-        <h2 className="text-4xl font-bold tracking-tight sm:text-5xl gradient-text-title py-1 pt-3">
-          {t('products.title', { defaultValue: 'Productos' })}
-        </h2>
-        <p className="mt-4 text-lg text-[rgb(var(--color-text))]/70 max-w-2xl mx-auto">
-          {t('products.subtitle', { defaultValue: 'Explora por categoría o visualiza todo el catálogo.' })}
-        </p>
-
-        <div className="mt-4 flex flex-col sm:flex-row justify-center items-center gap-4">
-          <select
-            value={selectedSection}
-            onChange={(e) => setSelectedSection(e.target.value)}
-            className="rounded-full bg-[rgb(var(--color-bg))] border border-[rgb(var(--color-text))]/20 text-[rgb(var(--color-text))] px-5 py-3 focus:ring-2 focus:ring-amber-400 outline-none"
-          >
-            <option value="Todos">{t('common.all', { defaultValue: 'Todos' })}</option>
-            {categories.map((g) => (
-              <option key={g} value={g}>{displayGrupo(g)}</option>
-            ))}
-          </select>
-
-          {showSearchBar && (
-            <input
-              type="text"
-              name="products-search"
-              placeholder={t('products.filter', { defaultValue: 'Buscar producto…' })}
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full max-w-md rounded-full px-5 py-3 bg-[rgb(var(--color-bg))] text-[rgb(var(--color-text))] border border-[rgb(var(--color-text))]/20 focus:outline-none focus:ring-2 focus:ring-[rgb(var(--color-galaxy))] placeholder:text-[rgb(var(--color-text))]/50"
-            />
-          )}
-        </div>
-
-        <GridComponent
-          key="product-grid"
-          {...(!animationDisabled
-            ? {
-                initial: hasAnimated ? 'show' : 'hidden',
-                animate: 'show',
-                onAnimationComplete: () => setHasAnimated(true),
-                variants: gridVariants,
-              }
-            : {})}
-          className="mt-16 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-10 will-change-transform transform-gpu"
-        >
-          {groupedItems.length === 0 && (
-            <p className="col-span-full text-[rgb(var(--color-text))]/70 text-lg">
-              {t('products.empty', { defaultValue: 'No se encontraron productos.' })}
-            </p>
-          )}
-
-          {groupedItems.length > 0 && groupedItems.map((section) => {
-            const totalGroupPages = Math.max(1, Math.ceil(section.items.length / GROUP_PAGE_SIZE));
-            const currentGroupPage = Math.min(groupPages[section.key] || 1, totalGroupPages);
-            const groupStart = (currentGroupPage - 1) * GROUP_PAGE_SIZE;
-            const groupPageItems = section.items.slice(groupStart, groupStart + GROUP_PAGE_SIZE);
-            return (
-              <Fragment key={section.key}>
-                <div className="col-span-full flex flex-col sm:flex-row sm:items-center sm:justify-between bg-[rgb(var(--color-bg))]/60 border border-dashed border-[rgb(var(--color-text))]/20 rounded-2xl px-5 py-3 mb-4">
-                  <div className="text-left">
-                    <p className="text-xs uppercase tracking-[0.25em] text-[rgb(var(--color-text))]/50">Categoría</p>
-                    <p className="text-lg font-semibold text-[rgb(var(--color-text))]">{section.label}</p>
-                  </div>
-                  <span className="text-xs text-[rgb(var(--color-text))]/60 mt-2 sm:mt-0">
-                    {section.items.length} {section.items.length === 1 ? 'producto' : 'productos'}
-                  </span>
-                </div>
-                {groupPageItems.map((product) => {
-                  const productInCart = cart.find(item => item.num_parte === product.num_parte);
-                  const productId = product.num_parte;
-                  const storedValue = quantities[productId];
-                  const inputValue = productInCart
-                    ? (productInCart.quantity || MIN_QTY)
-                    : (storedValue === undefined ? MIN_QTY : storedValue);
-                  const img = product.rutasParsed?.[0]
-                    ? `${multimediaSrc}${product.rutasParsed[0]}`
-                    : `${multimediaSrc}productos/no-img.png`;
-                  const inCart = Boolean(productInCart);
-                  const cardIndex = animationCounter++;
-                  const groupLabel = displayGrupo(product.grupo);
-
-                  return (
-                    <CardComponent
-                      key={product.num_parte}
-                      {...(!animationDisabled ? { custom: cardIndex, variants: cardVariants } : {})}
-                      className="group relative flex flex-col justify-between rounded-3xl shadow-lg overflow-hidden transition-all duration-500 hover:shadow-[rgb(var(--color-med))]/30 hover:-translate-y-1 hover:scale-[1.02)] bg-[rgb(var(--color-card))]"
-                    >
-                      <ImageWrapper
-                        className="relative w-full aspect-square overflow-hidden"
-                        {...(!animationDisabled
-                          ? {
-                              whileHover: { scale: 1.05 },
-                              transition: { duration: 0.3 },
-                            }
-                          : {})}
-                      >
-                        <span className="absolute top-3 left-3 z-10 inline-flex items-center px-3 py-1 text-xs font-semibold rounded-full bg-[rgb(var(--color-gray))]/70 text-[rgb(var(--color-text))] shadow">
-                          {groupLabel}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenOverview(product)}
-                          className="absolute top-3 right-3 z-10 flex items-center justify-center h-9 w-9 rounded-full bg-[rgb(var(--color-bg))]/80 shadow text-[rgb(var(--color-text))] hover:scale-105 transition-all"
-                          aria-label={t('products.details', { defaultValue: 'Ver detalles' })}
-                        >
-                          <CgMoreO />
-                        </button>
-                        <ProductImage
-                          src={img}
-                          alt={product.descripcion}
-                          className="h-full w-full object-contain object-center bg-white"
-                        />
-                      </ImageWrapper>
-
-                      <div className="flex flex-col justify-between flex-1 p-4">
-                        <h4 className="text-lg font-semibold linear-text-title text-center line-clamp-2" title={product.descripcion}>
-                          {product.descripcion}
-                        </h4>
-                        <div className="flex items-center justify-center mt-2">
-                          <span className="mt-1 text-base sm:text-lg font-semibold text-[rgb(var(--color-success))]">
-                            $ {Math.ceil(Number(product.precio)).toFixed(2)} MXN
-                          </span>
-                        </div>
-                        <div className="mt-6 grid grid-cols-2 items-center gap-2 border-t border-[rgb(var(--color-text))]/10 pt-4">
-                          <div className={`col-span-1 flex ${inCart ? 'items-start justify-start' : 'items-center justify-center'} gap-2`}>
-                            <button
-                              type="button"
-                              onClick={() => handleDecrement(productId)}
-                              className={`${inCart ? 'cursor-not-allowed opacity-0 pointer-events-none' : 'cursor-pointer'} flex items-center justify-center h-6 w-6 rounded-full shadow shadow-[rgb(var(--color-med))]/70 text-[rgb(var(--color-med))] hover:bg-[rgb(var(--color-bg))]/60 transition`}
-                              disabled={inCart}
-                              aria-label={t('products.decrease', { defaultValue: 'Disminuir' })}
-                            >
-                              <FaCircleMinus />
-                            </button>
-                            <input
-                              type="number"
-                              min={MIN_QTY}
-                              max={MAX_QTY}
-                              value={inputValue}
-                              disabled={inCart}
-                              onChange={(e) => handleQuantityInputChange(productId, e.target.value)}
-                              onBlur={(e) => handleQuantityBlur(productId, e.target.value)}
-                              className="w-14 text-center rounded-md shadow shadow-[rgb(var(--color-galaxy))] bg-transparent text-[rgb(var(--color-text))] focus:outline-none focus:ring-1 focus:ring-amber-400"
-                              placeholder={`${MIN_QTY}`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleIncrement(productId)}
-                              className={`${inCart ? 'cursor-not-allowed opacity-0 pointer-events-none' : 'cursor-pointer'} flex items-center justify-center h-6 w-6 rounded-full shadow shadow-[rgb(var(--color-med))]/70 text-[rgb(var(--color-med))] hover:bg-[rgb(var(--color-bg))]/60 transition`}
-                              disabled={inCart}
-                              aria-label={t('products.increase', { defaultValue: 'Incrementar' })}
-                            >
-                              <FaCirclePlus />
-                            </button>
-                          </div>
-
-                          <div className="col-span-1 flex justify-end">
-                            {inCart ? (
-                              <ActionButton
-                                {...(!animationDisabled
-                                  ? {
-                                      whileTap: { scale: 0.95 },
-                                      whileHover: { scale: 1.05 },
-                                    }
-                                  : {})}
-                                onClick={() => handleRemoveProduct(product)}
-                                className="flex items-center gap-2 rounded-full bg-red-500/90 px-4 py-2 text-sm font-semibold text-white hover:bg-red-600 transition-all"
-                              >
-                                <MdDelete className="text-base" />
-                                {t('products.remove', { defaultValue: 'Quitar' })}
-                              </ActionButton>
-                            ) : (
-                              <ActionButton
-                                {...(!animationDisabled
-                                  ? {
-                                      whileTap: { scale: 0.95 },
-                                      whileHover: { scale: 1.05 },
-                                    }
-                                  : {})}
-                                onClick={() => handleAddProduct(product)}
-                                className="rounded-full cursor-pointer bg-[rgb(var(--color-text))] px-4 py-2 text-sm font-semibold text-[rgb(var(--color-card))] transition-all"
-                              >
-                                {t('products.add', { defaultValue: 'Agregar' })}
-                              </ActionButton>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </CardComponent>
-                    );
-                })}
-                {totalGroupPages > 1 && (
-                  <div className="col-span-full flex items-center justify-center gap-3 -mt-2">
-                    <button
-                      onClick={() => setGroupPages(prev => ({
-                        ...prev,
-                        [section.key]: Math.max(1, currentGroupPage - 1),
-                      }))}
-                      disabled={currentGroupPage === 1}
-                      className="rounded-full px-4 py-2 text-xs font-semibold shadow shadow-[rgb(var(--color-med))]/70 text-[rgb(var(--color-text))] disabled:opacity-40"
-                    >
-                      {t('common.prev', { defaultValue: 'Anterior' })}
-                    </button>
-                    <span className="text-[rgb(var(--color-text))]/70 text-xs">
-                      {t('common.pageOf', {
-                        defaultValue: '{{category}}: Página {{page}} de {{total}}',
-                        category: section.label,
-                        page: currentGroupPage,
-                        total: totalGroupPages,
-                      })}
-                    </span>
-                    <button
-                      onClick={() => setGroupPages(prev => ({
-                        ...prev,
-                        [section.key]: Math.min(totalGroupPages, currentGroupPage + 1),
-                      }))}
-                      disabled={currentGroupPage === totalGroupPages}
-                      className="rounded-full px-4 py-2 text-xs font-semibold shadow shadow-[rgb(var(--color-med))]/70 text-[rgb(var(--color-text))] disabled:opacity-40"
-                    >
-                      {t('common.next', { defaultValue: 'Siguiente' })}
-                    </button>
-                  </div>
-                )}
-              </Fragment>
-            );
-          })}
-        </GridComponent>
+    <section className="relative isolate bg-[rgb(var(--color-card))] pb-24 pt-32">
+      <div className="mx-auto max-w-7xl px-5 text-center sm:px-8">
+        <h2 className="gradient-text-title py-1 text-4xl font-bold tracking-tight sm:text-5xl">{t('products.title')}</h2>
+        <p className="mx-auto mt-3 max-w-2xl text-lg text-[rgb(var(--color-text))]/70">{t('products.subtitle')}</p>
       </div>
 
-      {isModalMounted && showModal && prodOverview &&
-        createPortal(
-          <div className="fixed inset-0 z-[1400] flex items-center justify-center px-4 py-10">
-            <div
-              className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm"
-              onClick={handleCloseModal}
-              aria-hidden="true"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="relative z-10 w-full max-w-6xl overflow-hidden rounded-[32px] border border-white/10 bg-gradient-to-br from-[rgb(var(--color-card))]/95 via-[rgb(var(--color-bg))] to-[rgb(var(--color-gray))]/95 shadow-[0_30px_70px_rgba(2,6,23,0.85)]"
-              role="dialog"
-              aria-modal="true"
+      {/* La barra: busqueda, filtros (celular), cuantos, orden y carrito. Se queda bajo el menu al bajar.
+          z-30: arriba de la etiqueta del grupo y los tres puntos de las tarjetas (z-10). Fondo
+          opaco como ztellarcar y, ya pegada, una franja del mismo color cubre el hueco alrededor
+          del menu flotante: los productos no se asoman al desplazarse. */}
+      {/* scroll-mt: 96px (top-24) menos la marca y el mt-10 de la barra; al pasar de pagina la barra queda justo donde se pega. */}
+      <div ref={marca} aria-hidden="true" className="h-px scroll-mt-[55px]" />
+      <div className={`sticky top-24 z-30 mb-8 mt-10 w-full border-y border-[rgb(var(--color-text))]/10 bg-[rgb(var(--color-bg))] transition-shadow ${pegada ? 'shadow-md shadow-black/5' : ''}`}>
+        {pegada && <div aria-hidden="true" className="absolute inset-x-0 bottom-full h-[100vh] bg-[rgb(var(--color-card))]" />}
+        <div className="mx-auto w-full max-w-7xl px-4 py-2.5 sm:px-8 sm:py-3">
+          <div className="flex items-center gap-2">
+            <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-[rgb(var(--color-text))]/15 bg-[rgb(var(--color-bg))]/80 px-4 transition-colors focus-within:border-[rgb(var(--color-text))] sm:h-12 sm:max-w-md">
+              <FaMagnifyingGlass className="size-4 shrink-0 text-[rgb(var(--color-text))]/50" aria-hidden="true" />
+              <span className="sr-only">{t('catalog.searchLabel')}</span>
+              <input
+                value={filtros.q}
+                onChange={(e) => cambiar({ q: e.target.value.slice(0, 120) })}
+                placeholder={t('catalog.searchPlaceholder')}
+                enterKeyHint="search"
+                autoComplete="off"
+                spellCheck={false}
+                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                className="min-w-0 flex-1 bg-transparent text-sm text-[rgb(var(--color-text))] outline-none placeholder:text-[rgb(var(--color-text))]/50"
+              />
+              {filtros.q && (
+                <button type="button" onClick={() => cambiar({ q: '' })} aria-label={t('catalog.clearSearch')} className="text-[rgb(var(--color-text))]/40 hover:text-[rgb(var(--color-text))]">
+                  <FaXmark className="size-4" />
+                </button>
+              )}
+            </label>
+            <button
+              type="button"
+              onClick={() => setHojaAbierta(true)}
+              aria-label={t('catalog.filtersAria')}
+              className="relative grid size-11 shrink-0 place-items-center rounded-full border border-[rgb(var(--color-text))]/15 bg-[rgb(var(--color-bg))]/80 text-[rgb(var(--color-text))] sm:flex sm:h-12 sm:w-auto sm:gap-2 sm:px-4 sm:text-sm lg:hidden"
             >
-              <div className="flex items-center justify-between border-b border-white/10 px-6 py-4 text-[rgb(var(--color-text))]">
-                <div>
-                  <p className="flex items-center gap-2 text-xs uppercase tracking-[0.35em] text-[rgb(var(--color-text))]/50">
-                    <MdOutlineViewInAr className="h-4 w-4" />
-                    Detalle del producto
-                  </p>
-                  <h3 className="mt-1 text-lg font-semibold line-clamp-2">
-                    {prodOverview.descripcion}
-                  </h3>
-                </div>
-                <button
-                  onClick={handleCloseModal}
-                  className="rounded-full border border-[rgb(var(--color-text))]/30 px-4 py-1 text-sm font-semibold text-[rgb(var(--color-text))] transition hover:bg-[rgb(var(--color-card))]"
-                  aria-label={t('common.close', { defaultValue: 'Cerrar' })}
+              <FaSliders className="size-4" />
+              <span className="hidden sm:inline">{t('catalog.filters')}</span>
+              {fichas.length > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 grid size-5 place-items-center rounded-full bg-[rgb(var(--color-text))] text-[11px] text-[rgb(var(--color-bg))] sm:static">
+                  {fichas.length}
+                </span>
+              )}
+            </button>
+            <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
+              <p className="hidden text-sm text-[rgb(var(--color-text))]/60 md:block" aria-live="polite">{conteo}</p>
+              <label className="relative hidden sm:block">
+                <span className="sr-only">{t('catalog.sortLabel')}</span>
+                <select
+                  value={filtros.orden}
+                  onChange={(e) => cambiar({ orden: e.target.value })}
+                  className="h-12 cursor-pointer appearance-none rounded-full border border-[rgb(var(--color-text))]/15 bg-[rgb(var(--color-bg))]/80 pl-4 pr-10 text-sm text-[rgb(var(--color-text))] outline-none hover:border-[rgb(var(--color-text))]/40 [&>option]:text-black"
                 >
-                  {t('common.close', { defaultValue: 'Cerrar' })}
+                  {ORDENES.map((o) => <option key={o} value={o}>{t(`catalog.sort.${o}`)}</option>)}
+                </select>
+                <FaChevronDown className="pointer-events-none absolute right-4 top-1/2 size-3 -translate-y-1/2 text-[rgb(var(--color-text))]/40" />
+              </label>
+              <button
+                type="button"
+                onClick={carritoUi.abrir}
+                aria-label={t('catalog.openCart', { count: totalUnits })}
+                className="flex h-11 items-center gap-2 rounded-full bg-[rgb(var(--color-text))] px-4 text-sm text-[rgb(var(--color-bg))] transition hover:opacity-90 sm:h-12"
+              >
+                <FaBagShopping className="size-4" />
+                <span className="font-mono text-xs tabular-nums">{totalUnits}</span>
+              </button>
+            </div>
+          </div>
+          {fichas.length > 0 && (
+            <motion.ul layout className="mt-3 flex flex-wrap items-center gap-1.5">
+              <AnimatePresence initial={false}>
+                {fichas.map((f) => (
+                  <motion.li key={f.clave} layout initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }}>
+                    <button
+                      type="button"
+                      onClick={f.quitar}
+                      className="flex items-center gap-1.5 rounded-full bg-[rgb(var(--color-text))] py-1.5 pl-3 pr-2 text-xs text-[rgb(var(--color-bg))] transition hover:opacity-85"
+                    >
+                      {f.texto}
+                      <FaXmark className="size-3 opacity-60" />
+                    </button>
+                  </motion.li>
+                ))}
+              </AnimatePresence>
+              <li>
+                <button type="button" onClick={limpiarTodo} className="px-2 text-xs text-[rgb(var(--color-text))]/60 underline-offset-4 hover:text-[rgb(var(--color-text))] hover:underline">
+                  {t('catalog.clearAll')}
+                </button>
+              </li>
+            </motion.ul>
+          )}
+        </div>
+      </div>
+
+      <div className="mx-auto w-full max-w-7xl px-5 sm:px-8">
+        <div className="grid gap-10 lg:grid-cols-[250px_1fr]">
+          <aside className="hidden lg:block">
+            <div className="sticky top-52 max-h-[calc(100dvh-14rem)] overflow-y-auto pr-2">{panel}</div>
+          </aside>
+          <div>
+            <p className="mb-4 text-sm text-[rgb(var(--color-text))]/60 md:hidden">{conteo}</p>
+            {error ? (
+              <AvisoError error={error} onReintentar={reintentar} />
+            ) : esperandoPagina ? (
+              <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+                {Array.from({ length: POR_PAGINA }, (_, i) => <li key={i}><TarjetaVacia /></li>)}
+              </ul>
+            ) : visibles.length === 0 ? (
+              <div className="flex flex-col items-center rounded-3xl border border-[rgb(var(--color-text))]/10 px-6 py-20 text-center">
+                <PiMagnifyingGlassBold className="size-16 text-[rgb(var(--color-text))]/25" aria-hidden="true" />
+                <p className="mt-6 text-2xl font-bold text-[rgb(var(--color-text))]">{t('catalog.emptyTitle')}</p>
+                <p className="mt-2 max-w-sm text-[rgb(var(--color-text))]/60">{t('catalog.emptyHint')}</p>
+                <button type="button" onClick={limpiarTodo} className="mt-8 rounded-full bg-[rgb(var(--color-galaxy))] px-6 py-3 text-sm font-bold text-[rgb(var(--color-text))]">
+                  {t('catalog.clearFilters')}
                 </button>
               </div>
-              <div className="max-h-[80vh] overflow-y-auto px-4 py-6 sm:px-8">
-                <ProductOverview prodOverview={prodOverview} />
+            ) : (
+              // La entrada se anima cuando llegan los productos, no al tocar
+              // la pagina (antes entraba animada la anterior).
+              <motion.ul
+                key={mostrada.consulta}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3 }}
+                className={`grid grid-cols-1 gap-5 transition-opacity sm:grid-cols-2 xl:grid-cols-3 ${cargando ? 'opacity-60' : ''}`}
+                aria-busy={cargando}
+              >
+                {visibles.map((product) => (
+                  <li key={product.num_parte}>
+                    <ProductCard product={product} onOpenDetails={setDetalle} desfase={desfase} animado={false} className="h-full" />
+                  </li>
+                ))}
+              </motion.ul>
+            )}
+            {paginas > 1 && <Paginacion pagina={pagina} paginas={paginas} onIr={irAPagina} />}
+          </div>
+        </div>
+      </div>
+
+      {/* Filtros en el celular: una hoja que sube y se cierra deslizando hacia
+          abajo. Va en un portal: dentro de la seccion (isolate) quedaba debajo
+          de los botones flotantes del encabezado. */}
+      <PopPortal>
+      <AnimatePresence>
+        {hojaAbierta && (
+          <div className="fixed inset-0 z-[1250] lg:hidden" role="dialog" aria-modal="true" aria-label={t('catalog.filters')}>
+            <motion.div className="absolute inset-0 bg-slate-950/50" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setHojaAbierta(false)} />
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+              drag="y"
+              dragConstraints={{ top: 0, bottom: 0 }}
+              dragElastic={{ top: 0, bottom: 0.6 }}
+              onDragEnd={(_, info) => { if (info.offset.y > 120) setHojaAbierta(false); }}
+              className="absolute inset-x-0 bottom-0 max-h-[88svh] overflow-y-auto rounded-t-3xl bg-[rgb(var(--color-bg))] px-5 pb-8 pt-3 text-[rgb(var(--color-text))]"
+            >
+              <div className="mx-auto mb-5 h-1 w-10 rounded-full bg-[rgb(var(--color-text))]/15" />
+              <div className="mb-6 flex items-center justify-between">
+                <p className="text-2xl font-bold">{t('catalog.filters')}</p>
+                <button type="button" onClick={() => setHojaAbierta(false)} aria-label={t('catalog.closeFilters')} className="grid size-10 place-items-center rounded-full hover:bg-[rgb(var(--color-text))]/10">
+                  <FaXmark className="size-5" />
+                </button>
               </div>
+              {panel}
+              <button
+                type="button"
+                onClick={() => setHojaAbierta(false)}
+                className="sticky bottom-0 mt-8 h-12 w-full rounded-full bg-[rgb(var(--color-galaxy))] font-bold text-[rgb(var(--color-text))] shadow-lg"
+              >
+                {t('catalog.seeN', { results: conteo })}
+              </button>
             </motion.div>
-          </div>,
-          document.body
+          </div>
         )}
+      </AnimatePresence>
+      </PopPortal>
+
+      <VehicleGarage abierto={garajeAbierto} onCerrar={() => setGarajeAbierto(false)} lang={lang} />
+      <ProductDetailsModal product={detalle} onClose={() => setDetalle(null)} />
     </section>
+  );
+}
+
+function AvisoError({ error, onReintentar }) {
+  const { t } = useTranslation();
+  return (
+    <div className="space-y-4 px-6 py-20 text-center text-[rgb(var(--color-text))]">
+      <p className="text-lg font-semibold">{t('common.errorProducts')}</p>
+      {error?.message && <p className="break-words text-sm text-[rgb(var(--color-text))]/70">{error.message}</p>}
+      <button
+        type="button"
+        onClick={onReintentar}
+        className="inline-flex items-center rounded-full bg-[rgb(var(--color-text))] px-6 py-2 text-sm font-semibold text-[rgb(var(--color-card))] shadow transition hover:opacity-90"
+      >
+        {t('common.retry')}
+      </button>
+    </div>
+  );
+}
+
+/** El lugar de una tarjeta mientras llega su pagina (la forma de ProductCard). */
+function TarjetaVacia() {
+  const barra = 'animate-pulse rounded-full bg-[rgb(var(--color-text))]/10';
+  return (
+    <div className="flex h-full flex-col overflow-hidden rounded-3xl bg-[rgb(var(--color-card))] shadow-lg" aria-hidden="true">
+      <div className="aspect-square w-full animate-pulse bg-[rgb(var(--color-text))]/5" />
+      <div className="flex flex-1 flex-col items-center gap-3 p-4">
+        <div className={`h-4 w-4/5 ${barra}`} />
+        <div className={`h-4 w-1/2 ${barra}`} />
+        <div className="mt-6 flex w-full items-center justify-between border-t border-[rgb(var(--color-text))]/10 pt-4">
+          <div className={`h-3 w-20 ${barra}`} />
+          <div className={`size-11 ${barra}`} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 1 … 4 5 6 … 20, con anterior y siguiente (la de ztellarcar). */
+function Paginacion({ pagina, paginas, onIr }) {
+  const { t } = useTranslation();
+  const mostradas = [...new Set([1, pagina - 1, pagina, pagina + 1, paginas].filter((p) => p >= 1 && p <= paginas))].sort((a, b) => a - b);
+  const celda = 'grid h-11 min-w-11 place-items-center rounded-full border px-3 text-sm tabular-nums transition-colors';
+  const normal = 'border-[rgb(var(--color-text))]/15 text-[rgb(var(--color-text))] hover:border-[rgb(var(--color-text))]';
+  return (
+    <nav aria-label={t('catalog.pages')} className="mt-12 flex flex-wrap items-center justify-center gap-2">
+      <button type="button" onClick={() => onIr(pagina - 1)} disabled={pagina <= 1} aria-label={t('catalog.prev')} className={`${celda} ${normal} disabled:opacity-30 disabled:hover:border-[rgb(var(--color-text))]/15`}>
+        <FaChevronLeft className="size-3.5" />
+      </button>
+      {mostradas.map((p, i) => (
+        <span key={p} className="flex items-center gap-2">
+          {i > 0 && p - mostradas[i - 1] > 1 && <span className="px-1 text-[rgb(var(--color-text))]/40">…</span>}
+          <button
+            type="button"
+            onClick={() => onIr(p)}
+            aria-current={p === pagina ? 'page' : undefined}
+            className={`${celda} ${p === pagina ? 'border-[rgb(var(--color-text))] bg-[rgb(var(--color-text))] text-[rgb(var(--color-bg))]' : normal}`}
+          >
+            {p}
+          </button>
+        </span>
+      ))}
+      <button type="button" onClick={() => onIr(pagina + 1)} disabled={pagina >= paginas} aria-label={t('catalog.next')} className={`${celda} ${normal} disabled:opacity-30 disabled:hover:border-[rgb(var(--color-text))]/15`}>
+        <FaChevronRight className="size-3.5" />
+      </button>
+    </nav>
+  );
+}
+
+function PanelFiltros({
+  filtros, vehiculo, vehiculoGuardado, departamentos, tipos, mostrarTipos, lang,
+  onDepartamento, onTipo, onOferta, onFoto, onOrden, onVehiculo, onAgregarVehiculo,
+}) {
+  const { t } = useTranslation();
+  const mismoQueGuardado = vehiculoGuardado && vehiculo && etiquetaVehiculo(vehiculoGuardado) === etiquetaVehiculo(vehiculo);
+  const enlaceKits = (v) => `/section/solutions?${new URLSearchParams({ lang, vehiculo: vehiculoAParametro(v) })}`;
+
+  return (
+    <div className="flex flex-col gap-8 text-[rgb(var(--color-text))]">
+      <div className="rounded-2xl border border-[rgb(var(--color-text))]/10 p-4">
+        <p className="flex items-center gap-2 text-sm font-bold">
+          <PiCarProfileFill className="size-4 text-[rgb(var(--color-galaxy))]" aria-hidden="true" /> {t('catalog.myVehicle')}
+        </p>
+        {vehiculo ? (
+          <>
+            <p className="mt-1 text-xs text-[rgb(var(--color-text))]/60">{t('catalog.onlyFor', { vehicle: etiquetaVehiculo(vehiculo) })}</p>
+            <Link href={enlaceKits(vehiculo)} className="mt-2 inline-block text-xs font-semibold underline underline-offset-4">
+              {t('vehicle.kitsFor', { vehicle: etiquetaCorta(vehiculo) })}
+            </Link>
+            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+              <button type="button" onClick={() => onVehiculo(null)} className="text-[rgb(var(--color-text))]/70 underline underline-offset-4">
+                {t('catalog.seeAll')}
+              </button>
+              {!mismoQueGuardado && vehiculoGuardado && (
+                <button type="button" onClick={() => onVehiculo(vehiculoGuardado)} className="text-[rgb(var(--color-text))]/70 underline underline-offset-4">
+                  {t('vehicle.useMine', { vehicle: etiquetaCorta(vehiculoGuardado) })}
+                </button>
+              )}
+            </div>
+          </>
+        ) : vehiculoGuardado ? (
+          <>
+            <p className="mt-1 text-xs text-[rgb(var(--color-text))]/60">{etiquetaVehiculo(vehiculoGuardado)}</p>
+            <Interruptor etiqueta={t('catalog.onlyMyCar')} activo={false} onCambiar={() => onVehiculo(vehiculoGuardado)} />
+          </>
+        ) : (
+          <button type="button" onClick={onAgregarVehiculo} className="mt-2 text-xs text-[rgb(var(--color-text))]/70 underline underline-offset-4">
+            {t('catalog.addVehicle')}
+          </button>
+        )}
+      </div>
+
+      <GrupoCasillas titulo={t('catalog.department')} opciones={departamentos} elegidas={filtros.deps} onAlternar={onDepartamento} />
+      {mostrarTipos && (
+        <GrupoCasillas titulo={t('catalog.partType')} opciones={tipos} elegidas={filtros.tipos} onAlternar={onTipo} limite={TIPOS_A_LA_VISTA} />
+      )}
+
+      <div className="flex flex-col border-t border-[rgb(var(--color-text))]/10 pt-2">
+        <Interruptor etiqueta={t('catalog.onlySale')} activo={filtros.oferta} onCambiar={onOferta} />
+        <Interruptor etiqueta={t('catalog.onlyPhoto')} activo={filtros.foto} onCambiar={onFoto} />
+      </div>
+
+      <fieldset className="border-t border-[rgb(var(--color-text))]/10 pt-5 sm:hidden">
+        <legend className="sr-only">{t('catalog.sortLabel')}</legend>
+        <p className="mb-3 text-sm font-bold">{t('catalog.sortLabel')}</p>
+        {ORDENES.map((o) => (
+          <label key={o} className="flex cursor-pointer items-center gap-3 py-1.5 text-sm">
+            <input type="radio" name="orden" checked={filtros.orden === o} onChange={() => onOrden(o)} className="size-4 accent-[rgb(var(--color-galaxy))]" />
+            {t(`catalog.sort.${o}`)}
+          </label>
+        ))}
+      </fieldset>
+    </div>
+  );
+}
+
+function GrupoCasillas({ titulo, opciones, elegidas, onAlternar, limite }) {
+  const { t } = useTranslation();
+  const [todas, setTodas] = useState(false);
+  const lista = !limite || todas ? opciones : opciones.filter((o, i) => i < limite || elegidas.includes(o.valor));
+  return (
+    <fieldset className="border-t border-[rgb(var(--color-text))]/10 pt-5">
+      <legend className="sr-only">{titulo}</legend>
+      <p className="mb-3 text-sm font-bold">{titulo}</p>
+      <div className="flex flex-col">
+        {lista.map((o) => (
+          <Casilla key={o.valor} etiqueta={o.etiqueta} cuantos={o.cuantos} activa={elegidas.includes(o.valor)} onCambiar={() => onAlternar(o.valor)} />
+        ))}
+      </div>
+      {limite && opciones.length > limite && (
+        <button type="button" onClick={() => setTodas(!todas)} className="mt-2 text-xs text-[rgb(var(--color-text))]/60 underline underline-offset-4">
+          {todas ? t('catalog.seeLess') : t('catalog.seeAllN', { count: opciones.length })}
+        </button>
+      )}
+    </fieldset>
+  );
+}
+
+function Casilla({ etiqueta, cuantos, activa, onCambiar }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-3 py-1.5 text-sm">
+      <input type="checkbox" checked={activa} onChange={onCambiar} className="peer sr-only" />
+      <span
+        className={`grid size-4 shrink-0 place-items-center rounded border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[rgb(var(--color-galaxy))] peer-focus-visible:ring-offset-2 ${activa
+          ? 'border-[rgb(var(--color-text))] bg-[rgb(var(--color-text))] text-[rgb(var(--color-bg))]'
+          : 'border-[rgb(var(--color-text))]/30 bg-[rgb(var(--color-bg))]'}`}
+      >
+        {activa && <FaCheck className="size-2.5" />}
+      </span>
+      <span className={`flex-1 ${activa ? 'font-semibold' : 'text-[rgb(var(--color-text))]/75'}`}>{etiqueta}</span>
+      <span className="font-mono text-xs tabular-nums text-[rgb(var(--color-text))]/40">{cuantos.toLocaleString('es-MX')}</span>
+    </label>
+  );
+}
+
+function Interruptor({ etiqueta, activo, onCambiar }) {
+  return (
+    <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 text-sm">
+      {etiqueta}
+      <input type="checkbox" checked={activo} onChange={(e) => onCambiar(e.target.checked)} className="peer sr-only" />
+      <span
+        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[rgb(var(--color-galaxy))] peer-focus-visible:ring-offset-2 ${activo ? 'bg-[rgb(var(--color-galaxy))]' : 'bg-[rgb(var(--color-text))]/15'}`}
+      >
+        <motion.span
+          layout
+          transition={{ type: 'spring', stiffness: 600, damping: 35 }}
+          className={`absolute top-1 size-4 rounded-full bg-white shadow ${activo ? 'right-1' : 'left-1'}`}
+        />
+      </span>
+    </label>
   );
 }

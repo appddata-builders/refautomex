@@ -1,267 +1,421 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Dialog, Transition } from '@headlessui/react';
-import { Bars3Icon, XMarkIcon } from '@heroicons/react/24/outline';
-import { FaUsersViewfinder, FaBoxesPacking } from 'react-icons/fa6';
-import { AiOutlineDashboard, AiOutlineLogout } from 'react-icons/ai';
-import { HiClipboardDocumentList, HiMiniCog6Tooth } from "react-icons/hi2";
-import { IoIosArrowDown, IoIosArrowUp } from 'react-icons/io';
-import { getStorageValue, setStorageValue } from "@/app/lib/storage-values";
-import { userPool } from '@/app/lib/cognito-manager';
-import { GiAutoRepair } from 'react-icons/gi';
-import { MdSell } from "react-icons/md";
-import { BiSolidUserCircle } from 'react-icons/bi';
-import RefautomexLogo from '@/app/components/refautomex-logo';
-import ShiftModeButton from '../principal/shiftmode-button';
-import { useRouter, useSearchParams } from 'next/navigation';
+/**
+ * Menu del panel, como el de ztellarcar.
+ *
+ *   - Pantalla grande: columna fija a la izquierda que se contrae a iconos
+ *     ("Contraer menu"). La preferencia queda en este navegador y se aplica
+ *     como data-nav="collapsed" en <html>; globals.css recorre el contenido
+ *     (--menu-panel) y la variante `contraido:` esconde los textos.
+ *   - Celular: barra arriba con la campana y la cuenta; el menu se abre en un
+ *     panel lateral, siempre completo.
+ *
+ * Que ve cada perfil se configura en Permisos > Permisos de perfil; `modulo`
+ * es la clave de permisos-menu.js.
+ */
+import { useCallback, useContext, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@headlessui/react';
+import {
+  ArchiveBoxIcon, ArrowRightStartOnRectangleIcon, ArrowTopRightOnSquareIcon, ArrowUturnLeftIcon,
+  ArrowsRightLeftIcon, Bars3Icon, BuildingStorefrontIcon, CalendarDaysIcon, ChartBarIcon,
+  ChevronDoubleLeftIcon, ChevronDoubleRightIcon, ClipboardDocumentCheckIcon, ClockIcon, Cog6ToothIcon,
+  DocumentCurrencyDollarIcon, DocumentPlusIcon, DocumentTextIcon, ExclamationCircleIcon, GlobeAltIcon,
+  ShieldCheckIcon, Squares2X2Icon, TagIcon, TicketIcon, TruckIcon, XMarkIcon,
+} from '@heroicons/react/24/outline';
+import { StarIcon } from '@heroicons/react/24/solid';
+import { AuthContext } from '@/app/lib/auth-tracker';
+import { getStorageValue } from '@/app/lib/storage-values';
+import { useTranslation } from '@/app/lib/text/text-provider';
+import { perfilDeCategoria, puedeVer } from '@/app/lib/permisos-menu';
+import { usePermisosMenu } from '@/app/lib/use-permisos-menu';
+import RefautomexLogo from '@/app/components/refautomex-logo';
+import NotificationBell from './notification-bell';
+import ShiftModeButton from '../principal/shiftmode-button';
 
-const MenuItems = ({ items, closeMenu, lang }) => {
-    const [openedSection, setOpenedSection] = useState(null);
-    const toggleSection = (sectionName) => {
-        setOpenedSection(prev => prev === sectionName ? null : sectionName);
-    };
+// Grupos del menu; `texto` y `pista` son keys de panel.nav.* y panel.nav.hint.*.
+const MENU = [
+  {
+    grupo: null,
+    items: [{ modulo: 'home', texto: 'start', icono: Squares2X2Icon }],
+  },
+  {
+    grupo: 'sales',
+    items: [
+      { modulo: 'tickets', icono: TicketIcon },
+      { modulo: 'quotes', icono: DocumentTextIcon },
+      { modulo: 'devolution', icono: ArrowUturnLeftIcon },
+      { modulo: 'history', icono: ClockIcon },
+    ],
+  },
+  {
+    grupo: 'orders',
+    items: [
+      { modulo: 'site', icono: BuildingStorefrontIcon },
+      { modulo: 'delivery', icono: GlobeAltIcon },
+    ],
+  },
+  {
+    grupo: 'stock',
+    items: [
+      { modulo: 'inventories', icono: ClipboardDocumentCheckIcon },
+      { modulo: 'warehouse', icono: ArchiveBoxIcon },
+      { modulo: 'assignment', icono: ArrowsRightLeftIcon },
+      { modulo: 'statistics', icono: ChartBarIcon },
+    ],
+  },
+  {
+    grupo: 'purchases',
+    items: [
+      { modulo: 'missing', icono: ExclamationCircleIcon },
+      { modulo: 'capture', icono: DocumentPlusIcon },
+      { modulo: 'providers', icono: TruckIcon },
+    ],
+  },
+  {
+    grupo: 'services',
+    items: [
+      { modulo: 'calendar', icono: CalendarDaysIcon },
+      { modulo: 'invoice', icono: DocumentCurrencyDollarIcon },
+      { modulo: 'promotions', icono: TagIcon },
+    ],
+  },
+  {
+    grupo: 'account',
+    items: [
+      { modulo: 'user-settings', texto: 'settings', icono: Cog6ToothIcon },
+      { modulo: 'personal', icono: ShieldCheckIcon },
+    ],
+  },
+];
 
-    return (
-        <>
-        {items.map((item) => (
-            <div key={item.name} className='px-3 cursor-pointer bg-[rgb(var(--color-card))]'>
-            {item.href ? (
-                <Link
-                href={`${item.href}&lang=${lang}`}
-                className="flex items-center text-[rgb(var(--color-text))] py-2"
-                onClick={closeMenu}
-                >
-                {item.icon && <item.icon className="mr-3" />}
-                {item.name}
-                </Link>
-            ) : (
-                <div
-                onClick={() => toggleSection(item.name)}
-                className="flex items-center text-[rgb(var(--color-text))] py-2"
-                >
-                {openedSection === item.name
-                    ? <IoIosArrowUp className='mr-4' />
-                    : <IoIosArrowDown className='mr-4' />}
-                {item.icon && <item.icon className="mr-3" />}
-                {item.name}
-                </div>
-            )}
+/* ----------------------------------------------------- menu contraido --- */
 
-            {item.subNav && openedSection === item.name && (
-                <div className="p-3 transition duration-300 ease-in-out">
-                {item.subNav.map(subItem => (
-                    <Link
-                    key={subItem.name}
-                    href={`${subItem.href}&lang=${lang}`}
-                    onClick={closeMenu}
-                    className="block text-[rgb(var(--color-text))] rounded-md py-1 bg-[rgb(var(--color-bg))] shadow shadow-[rgb(var(--color-galaxy))] my-1 pl-2"
-                    >
-                    {subItem.name}
-                    </Link>
-                ))}
-                </div>
-            )}
-            </div>
-        ))}
-        </>
-    );
+const LLAVE = 'rfx-panel-menu';
+const EVENTO = 'rfx-panel-menu';
+const estaContraido = () => document.documentElement.dataset.nav === 'collapsed';
+const suscribir = (fn) => {
+  window.addEventListener(EVENTO, fn);
+  return () => window.removeEventListener(EVENTO, fn);
 };
 
+let finAnimacion = null;
+
+const contraer = (si) => {
+  const raiz = document.documentElement;
+  // globals.css anima el recorrido del contenido solo mientras dura el cambio.
+  raiz.dataset.navCambiando = '';
+  clearTimeout(finAnimacion);
+  finAnimacion = setTimeout(() => delete raiz.dataset.navCambiando, 350);
+  if (si) raiz.dataset.nav = 'collapsed';
+  else delete raiz.dataset.nav;
+  try {
+    localStorage.setItem(LLAVE, si ? 'collapsed' : 'expanded');
+  } catch {
+    // Sin almacenamiento no se recuerda.
+  }
+  window.dispatchEvent(new Event(EVENTO));
+};
+
+// El menu solo existe con sesion (Navbar lo monta despues de revisarla), asi
+// que la preferencia se aplica antes de pintarlo y no brinca.
+function usePreferenciaMenu() {
+  useLayoutEffect(() => {
+    try {
+      if (localStorage.getItem(LLAVE) === 'collapsed') document.documentElement.dataset.nav = 'collapsed';
+    } catch {
+      // Sin almacenamiento queda abierto.
+    }
+    window.dispatchEvent(new Event(EVENTO));
+    return () => {
+      delete document.documentElement.dataset.nav;
+    };
+  }, []);
+}
+
+const ESCRITORIO = '(min-width: 1024px)';
+
+// La campana pregunta al servidor cada 2 minutos: se monta una sola, la de la
+// columna o la de la barra del celular.
+function useEsEscritorio() {
+  return useSyncExternalStore(
+    (fn) => {
+      const consulta = window.matchMedia(ESCRITORIO);
+      consulta.addEventListener('change', fn);
+      return () => consulta.removeEventListener('change', fn);
+    },
+    () => window.matchMedia(ESCRITORIO).matches,
+    () => true
+  );
+}
+
+/* ----------------------------------------------------------- piezas --- */
+
+const renglon = 'group relative flex items-center gap-3 rounded-lg px-3 py-2 transition-colors contraido:justify-center contraido:px-0';
+const renglonInactivo = 'text-[rgb(var(--color-text))]/70 hover:bg-[rgb(var(--color-card))] hover:text-[rgb(var(--color-text))]';
+
+function BotonContraer() {
+  const { t } = useTranslation();
+  const contraido = useSyncExternalStore(suscribir, estaContraido, () => false);
+  const Icono = contraido ? ChevronDoubleRightIcon : ChevronDoubleLeftIcon;
+  const texto = contraido ? t('panel.nav.expand') : t('panel.nav.collapse');
+  return (
+    <button
+      type="button"
+      onClick={() => contraer(!contraido)}
+      aria-label={texto}
+      title={texto}
+      className="flex w-full items-center gap-3 rounded-lg bg-[rgb(var(--color-refautomex))] px-3 py-2.5 text-sm font-semibold text-neutral-900 shadow-sm transition hover:brightness-95 contraido:justify-center contraido:px-0"
+    >
+      <Icono className="size-5 shrink-0" aria-hidden="true" />
+      <span className="contraido:sr-only">{t('panel.nav.collapse')}</span>
+    </button>
+  );
+}
+
+function Menu({ grupos, actual, lang, alElegir }) {
+  const { t } = useTranslation();
+  return (
+    <nav aria-label={t('panel.nav.aria')} className="flex flex-col gap-5">
+      {grupos.map((g, i) => (
+        <div key={g.grupo || 'inicio'}>
+          {g.grupo && (
+            <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--color-text))]/45 contraido:sr-only">
+              {t(`panel.nav.${g.grupo}`)}
+            </p>
+          )}
+          {i > 0 && <span aria-hidden="true" className="mx-auto mb-3 hidden h-px w-6 bg-[rgb(var(--color-border))] contraido:block" />}
+          <ul className="flex flex-col gap-0.5">
+            {g.items.map(({ modulo, texto, icono: Icono }) => {
+              const activo = actual === modulo;
+              const nombre = t(`panel.nav.${texto || modulo}`);
+              return (
+                <li key={modulo}>
+                  <Link
+                    href={`/productivity?load=${modulo}&lang=${lang}`}
+                    onClick={alElegir}
+                    title={nombre}
+                    aria-current={activo ? 'page' : undefined}
+                    className={`${renglon} ${activo
+                      ? 'bg-[rgb(var(--color-refautomex))]/15 text-[rgb(var(--color-text))] before:absolute before:inset-y-2 before:-left-3 before:w-1 before:rounded-r-full before:bg-[rgb(var(--color-refautomex))]'
+                      : renglonInactivo}`}
+                  >
+                    <Icono
+                      className={`size-5 shrink-0 ${activo ? 'text-[rgb(var(--color-text))]' : 'text-[rgb(var(--color-text))]/45 group-hover:text-[rgb(var(--color-text))]'}`}
+                      aria-hidden="true"
+                    />
+                    <span className="flex min-w-0 flex-col contraido:sr-only">
+                      <span className={`text-sm ${activo ? 'font-semibold' : ''}`}>{nombre}</span>
+                      <span className="truncate text-[11px] text-[rgb(var(--color-text))]/45">{t(`panel.nav.hint.${modulo}`)}</span>
+                    </span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+const iniciales = (nombre) =>
+  String(nombre || '').trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase() || '').join('') || '·';
+
+function Avatar({ foto, nombre, className = 'size-9' }) {
+  return (
+    <span className={`${className} grid shrink-0 place-items-center overflow-hidden rounded-full bg-[rgb(var(--color-refautomex))]/25 text-xs font-semibold text-[rgb(var(--color-text))] ring-1 ring-[rgb(var(--color-refautomex))]/50`}>
+      {foto ? <img src={foto} alt="" className="size-full object-cover" /> : iniciales(nombre)}
+    </span>
+  );
+}
+
+function Pie({ usuario, foto, lang, alSalir, conCampana, alElegir }) {
+  const { t } = useTranslation();
+  const perfil = perfilDeCategoria(usuario?.categoria);
+
+  return (
+    <div className="flex flex-col gap-1">
+      <a
+        href={`/?lang=${lang}`}
+        target="_blank"
+        rel="noreferrer"
+        title={t('panel.nav.store')}
+        className={`${renglon} ${renglonInactivo} text-sm`}
+      >
+        <BuildingStorefrontIcon className="size-5 shrink-0 text-[rgb(var(--color-text))]/45" aria-hidden="true" />
+        <span className="flex items-center gap-1.5 contraido:sr-only">
+          {t('panel.nav.store')} <ArrowTopRightOnSquareIcon className="size-3.5 opacity-60" aria-hidden="true" />
+        </span>
+      </a>
+      {conCampana && <NotificationBell lang={lang} variante="menu" />}
+      <Link
+        href={`/productivity?load=user-settings&lang=${lang}`}
+        onClick={alElegir}
+        title={t('panel.nav.settings')}
+        className="mt-1 flex items-center gap-3 rounded-lg px-2 py-2 transition-colors hover:bg-[rgb(var(--color-card))] contraido:flex-col contraido:gap-1 contraido:px-0"
+      >
+        <Avatar foto={foto} nombre={usuario?.nombre} />
+        <span className="min-w-0 flex-1 contraido:hidden">
+          <span className="block truncate text-sm font-medium text-[rgb(var(--color-text))]">{usuario?.nombre}</span>
+          <span className="block truncate text-[11px] text-[rgb(var(--color-text))]/50">{t(`panel.nav.profile.${perfil}`)}</span>
+        </span>
+      </Link>
+      <div className="border-t border-[rgb(var(--color-border))] pt-2">
+        <button
+          type="button"
+          onClick={alSalir}
+          title={t('panel.nav.logout')}
+          className={`${renglon} w-full text-sm font-medium text-[rgb(var(--color-error))] hover:bg-[rgb(var(--color-error-base))]/25`}
+        >
+          <ArrowRightStartOnRectangleIcon className="size-5 shrink-0" aria-hidden="true" />
+          <span className="contraido:sr-only">{t('panel.nav.logout')}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------- menu --- */
+
 export default function NavbarPanel() {
-    const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-    const [imgError, setImgError] = useState(false);
-    const [profileImageUrl, setProfileImageUrl] = useState('');
-    const multimediaSrc = process.env.NEXT_PUBLIC_S3;
-    const cognitoUserSession = getStorageValue('CognitoUserSession');
-    const username = cognitoUserSession?.idToken.payload["cognito:username"];
-    const userData = getStorageValue(`user_${username}`);
-    const name = userData?.nombre;
-    const id = userData?.idusuario;
+  const { t } = useTranslation();
+  const [abierto, setAbierto] = useState(false);
+  const [foto, setFoto] = useState('');
+  const multimediaSrc = process.env.NEXT_PUBLIC_S3;
+  const cognitoUserSession = getStorageValue('CognitoUserSession');
+  const username = cognitoUserSession?.idToken.payload['cognito:username'];
+  const userData = getStorageValue(`user_${username}`);
+  const id = userData?.idusuario;
 
-    const router = useRouter();
-    const searchParams = useSearchParams();
-    const lang = searchParams.get('lang') || 'es';
+  const router = useRouter();
+  const { cerrarSesion } = useContext(AuthContext);
+  const searchParams = useSearchParams();
+  const lang = searchParams.get('lang') || 'es';
+  const actual = searchParams.get('load') || 'home';
 
-    const isAdmin = String(userData?.categoria || '').toUpperCase() === 'A';
+  usePreferenciaMenu();
+  const escritorio = useEsEscritorio();
 
-    const navItems = [
-        {
-        name: 'Ventas',
-        icon: MdSell,
-        subNav: [
-            { name: 'Tickets a clientes', href: '/productivity?load=tickets' },
-            { name: 'Devoluciones', href: '/productivity?load=devolution', adminOnly: true },
-            { name: 'Historial de ventas', href: '/productivity?load=history', adminOnly: true },
-        ],
-        },
-        {
-        name: 'Almacén',
-        icon: FaBoxesPacking,
-        subNav: [
-            { name: 'Inventarios', href: '/productivity?load=inventories', adminOnly: true },
-            { name: 'Gestión de Almacén', href: '/productivity?load=warehouse' },
-            { name: 'Faltantes', href: '/productivity?load=missing' },
-        ],
-        },
-        {
-        name: 'Compras',
-        icon: HiClipboardDocumentList,
-        adminOnly: true,
-        subNav: [
-            { name: 'Capturación de productos', href: '/productivity?load=capture' },
-            { name: 'Gestión de proveedores', href: '/productivity?load=providers' },
-        ],
-        },
-        {
-        name: 'Servicios',
-        icon: FaUsersViewfinder,
-        adminOnly: true,
-        subNav: [
-            { name: 'Calendario', href: '/productivity?load=calendar' },
-            { name: 'Facturación Web', href: '/productivity?load=invoice' },
-            { name: 'Gestión de cuentas activas', href: '/productivity?load=personal' },
-        ],
-        },
-        {
-        name: 'Pedidos',
-        icon: GiAutoRepair,
-        subNav: [
-            { name: 'En Sucursal', href: '/productivity?load=site' },
-            { name: 'Web (Stripe)', href: '/productivity?load=delivery', adminOnly: true },
-        ],
-        },
-        { name: 'Home', icon: AiOutlineDashboard, href: '/productivity?load=home' },
-        { name: 'Configuración', icon: HiMiniCog6Tooth, href: '/productivity?load=user-settings' },
-    ];
+  const permisos = usePermisosMenu();
+  const perfil = perfilDeCategoria(userData?.categoria);
+  const grupos = MENU
+    .map((g) => ({ ...g, items: g.items.filter((item) => puedeVer(permisos, item.modulo, perfil)) }))
+    .filter((g) => g.items.length);
 
-    const filteredNavItems = navItems
-        .map((item) => {
-            if (item.adminOnly && !isAdmin) return null;
-            if (!item.subNav) return item;
-            const allowedSubNav = item.subNav.filter((subItem) => !subItem.adminOnly || isAdmin);
-            if (!allowedSubNav.length) return null;
-            return { ...item, subNav: allowedSubNav };
-        })
-        .filter(Boolean);
+  // La foto de la cuenta, si la hay; si no, las iniciales.
+  useEffect(() => {
+    if (!id || !multimediaSrc) return;
+    const url = `${multimediaSrc}usr/${id}.jpg`;
+    const imagen = new Image();
+    imagen.onload = () => setFoto(url);
+    imagen.onerror = () => setFoto('');
+    imagen.src = url;
+  }, [id, multimediaSrc]);
 
-    useEffect(() => {
-        if (!id || !multimediaSrc) return;
-        const imageUrl = `${multimediaSrc}usr/${id}.jpg`;
-        setProfileImageUrl(imageUrl);
-        const image = new Image();
-        image.src = imageUrl;
-        image.onload = () => setImgError(false);
-        image.onerror = () => setImgError(true);
-    }, [id, multimediaSrc]);
+  const cerrar = useCallback(() => setAbierto(false), []);
+  const salir = () => {
+    cerrarSesion();
+    router.replace(`/calidad?lang=${lang}`);
+  };
 
-    if (userData && userData?.empleado === 0) return null;
+  if (userData && userData?.empleado === 0) return null;
 
-    return (
-        <header
-        className={`fixed flex justify-center min-h-[95px] p-0.5 my-2 lg:my-4 opacity-95 w-full z-20 shadow shadow-[rgb(var(--color-galaxy))] bg-[rgb(var(--color-card))]/95`}
-        >
-        <nav
-            className="flex w-full items-center justify-between max-w-7xl mx-5 transition duration-100 ease-in-out"
-            aria-label="Global"
-        >
-            <div className="flex w-full items-center justify-between">
-            <div className="flex flex-row items-center justify-center md:mx-3 md:mt-0">
-                <Link href={`/productivity?lang=${lang}`} className="flex lg:flex-1">
-                <RefautomexLogo classAttr="h-16 2xl:h-20" />
-                </Link>
-                <div className="left-3 fixed bottom-3">
-                    <ShiftModeButton />
-                </div>
-            </div>
+  return (
+    <>
+      {/* Pantalla grande: completo o solo iconos */}
+      <aside
+        data-panel-nav=""
+        className="fixed inset-y-0 left-0 z-30 hidden w-66 flex-col border-r border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg))] transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] print:hidden lg:flex contraido:w-18"
+      >
+        <div className="flex shrink-0 flex-col justify-center gap-1 border-b border-[rgb(var(--color-border))] px-5 py-4 contraido:items-center contraido:px-0">
+          {/* Shift mode a un lado del logo; con el menu contraido, debajo de la estrella. */}
+          <div className="flex items-center justify-between gap-3 contraido:flex-col">
+            <Link href={`/productivity?lang=${lang}`} aria-label={t('panel.nav.start')} className="w-fit">
+              <span className="contraido:hidden">
+                <RefautomexLogo classAttr="h-12 w-auto" />
+              </span>
+              <StarIcon className="hidden size-9 text-[rgb(var(--color-refautomex))] contraido:block" aria-hidden="true" />
+            </Link>
+            <ShiftModeButton compact />
+          </div>
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--color-text))]/45 contraido:hidden">
+            {t('panel.nav.tagline')}
+          </p>
+        </div>
+        <div className="shrink-0 px-3 pb-2 pt-4">
+          <BotonContraer />
+        </div>
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-3 pb-5 pt-3">
+          <Menu grupos={grupos} actual={actual} lang={lang} />
+        </div>
+        <div className="border-t border-[rgb(var(--color-border))] p-3">
+          <Pie usuario={userData} foto={foto} lang={lang} alSalir={salir} conCampana={escritorio} />
+        </div>
+      </aside>
 
-            <div className="flex justify-between sm:justify-end items-center mr-2.5">
-                <Link
-                href={`/productivity?load=user-settings&lang=${lang}`}
-                className="mx-3 text-md xl:text-lg leading-6 xl:pr-1 flex rounded-3xl justify-center items-center shadow shadow-[rgb(var(--color-galaxy))]/90 text-[rgb(var(--color-text))] bg-[rgb(var(--color-card))] cursor-pointer animate-out"
-                >
-                {userData?.idusuario && !imgError ? (
-                    <div className="flex h-9 w-9 2xl:h-11 2xl:w-11 items-center justify-center bg-[rgb(var(--color-card))] border border-[rgb(var(--color-border))] hover:bg-[rgb(var(--color-card-white))] hover:border-[rgb(var(--color-amber))] animate-out shadow-lg rounded-full overflow-hidden">
-                        {profileImageUrl ? (
-                        <img
-                            src={profileImageUrl}
-                            onError={() => setImgError(true)}
-                            className="w-full h-full object-cover bg-gray-50"
-                            alt="Profile"
-                        />
-                        ) : null}
-                    </div>
-                    ) : (
-                    <BiSolidUserCircle className="w-8 h-8 rounded-full shadow-xl border border-indigo-100 my-auto animate-out" />
-                    )
-                }
-                <div className="ml-1.5 mr-2 text-sm xl:text-xl italic hidden sm:block">
-                    {name}
-                </div>
-                </Link>
+      {/* Celular: barra arriba y menu lateral */}
+      <header className="fixed inset-x-0 top-0 z-30 flex h-16 items-center justify-between border-b border-[rgb(var(--color-border))] bg-[rgb(var(--color-bg))]/95 px-4 backdrop-blur print:hidden lg:hidden">
+        <div className="flex items-center gap-3">
+          <Link href={`/productivity?lang=${lang}`} aria-label={t('panel.nav.start')}>
+            <RefautomexLogo classAttr="h-10 w-auto" />
+          </Link>
+          <ShiftModeButton compact />
+        </div>
+        <div className="flex items-center gap-1">
+          {!escritorio && <NotificationBell lang={lang} />}
+          <Link href={`/productivity?load=user-settings&lang=${lang}`} aria-label={t('panel.nav.settings')} className="mr-2">
+            <Avatar foto={foto} nombre={userData?.nombre} />
+          </Link>
+          <button
+            type="button"
+            onClick={() => setAbierto(true)}
+            className="grid size-10 place-items-center rounded-full text-[rgb(var(--color-text))] hover:bg-[rgb(var(--color-card))]"
+            aria-label={t('panel.nav.open')}
+            aria-expanded={abierto}
+          >
+            <Bars3Icon className="size-6" aria-hidden="true" />
+          </button>
+        </div>
+      </header>
 
+      <Transition show={abierto}>
+        <Dialog onClose={cerrar} className="relative z-50 lg:hidden">
+          <TransitionChild
+            enter="transition-opacity duration-200" enterFrom="opacity-0" enterTo="opacity-100"
+            leave="transition-opacity duration-150" leaveFrom="opacity-100" leaveTo="opacity-0"
+          >
+            <div className="fixed inset-0 bg-black/40" aria-hidden="true" />
+          </TransitionChild>
+          <TransitionChild
+            enter="transition duration-300 ease-out" enterFrom="translate-x-full" enterTo="translate-x-0"
+            leave="transition duration-200 ease-in" leaveFrom="translate-x-0" leaveTo="translate-x-full"
+          >
+            <DialogPanel className="fixed inset-y-0 right-0 flex w-full max-w-sm flex-col bg-[rgb(var(--color-bg))] shadow-xl">
+              <div className="flex h-16 shrink-0 items-center justify-between border-b border-[rgb(var(--color-border))] px-4">
+                <DialogTitle as="div">
+                  <RefautomexLogo classAttr="h-10 w-auto" />
+                </DialogTitle>
                 <button
-                type="button"
-                className="my-auto items-center rounded-full p-1.5 text-[rgb(var(--color-gray-base))] bg-[rgb(var(--color-card))] shadow shadow-[rgb(var(--color-galaxy))] animate-out"
-                onClick={() => setMobileMenuOpen(true)}
+                  type="button"
+                  onClick={cerrar}
+                  className="grid size-10 place-items-center rounded-full text-[rgb(var(--color-text))] hover:bg-[rgb(var(--color-card))]"
+                  aria-label={t('panel.nav.close')}
                 >
-                <Bars3Icon className="h-6 w-6 2xl:h-8 2xl:w-8" aria-hidden="true" />
+                  <XMarkIcon className="size-6" aria-hidden="true" />
                 </button>
-            </div>
-            </div>
-        </nav>
-
-        <Transition show={mobileMenuOpen}>
-            <Dialog as="div" className="fixed inset-0 overflow-hidden z-40" open={mobileMenuOpen} onClose={setMobileMenuOpen}>
-            <div className="absolute inset-0 overflow-hidden">
-                <Dialog.Panel className="fixed inset-y-0 right-0 pl-10 max-w-full flex sm:pl-16">
-                <div className="flex flex-col h-full bg-[rgb(var(--color-bg))] shadow-xl overflow-y-auto w-screen max-w-md">
-                    <div className="px-5 pt-5 pb-3 border-b border-[rgb(var(--color-galaxy))]">
-                    <Dialog.Title className="text-xl font-semibold text-gray-900">
-                        <RefautomexLogo classAttr="h-16" />
-                    </Dialog.Title>
-                    </div>
-
-                    <div className="flex flex-col flex-1 mt-5">
-                    <nav className="flex-1 space-y-2">
-                        <MenuItems items={filteredNavItems} closeMenu={() => setMobileMenuOpen(false)} lang={lang} />
-
-                        <button
-                        key="salir"
-                        className="px-3 bg-[rgb(var(--color-card))] text-[rgb(var(--color-error))] cursor-pointer w-full"
-                        onClick={() => {
-                            try {
-                            setStorageValue('CognitoUserSession', null);
-                            userPool.getCurrentUser()?.signOut();
-                            router.replace(`/calidad?lang=${lang}`);
-                            } catch (err) {
-                            console.log('No existe cuenta activa', err);
-                            }
-                        }}
-                        >
-                        <div className="flex items-center py-2">
-                            <AiOutlineLogout className="mr-3" />
-                            Salir
-                        </div>
-                        </button>
-                    </nav>
-                    </div>
-                </div>
-                </Dialog.Panel>
-            </div>
-
-            <div className="absolute top-0 right-0 pt-4 pr-4">
-                <button
-                type="button"
-                className="rounded-md text-[rgb(var(--color-error))]"
-                onClick={() => setMobileMenuOpen(false)}
-                >
-                <XMarkIcon className="h-6 w-6" aria-hidden="true" />
-                </button>
-            </div>
-            </Dialog>
-        </Transition>
-        </header>
-    );
+              </div>
+              <div className="flex-1 overflow-y-auto px-3 py-5">
+                <Menu grupos={grupos} actual={actual} lang={lang} alElegir={cerrar} />
+              </div>
+              <div className="border-t border-[rgb(var(--color-border))] p-3">
+                <Pie usuario={userData} foto={foto} lang={lang} alSalir={salir} conCampana={false} alElegir={cerrar} />
+              </div>
+            </DialogPanel>
+          </TransitionChild>
+        </Dialog>
+      </Transition>
+    </>
+  );
 }

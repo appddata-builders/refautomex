@@ -3,10 +3,11 @@ import MetaHead from '@/app/components/meta-head'
 import OurScope from '@/app/components/principal/about/our-scope'
 import OurTeam from '@/app/components/principal/about/our-team'
 import OurValues from '@/app/components/principal/about/our-values'
-import OurWork from '@/app/components/principal/about/our-work'
-import { useTranslation } from 'react-i18next';
-import '@/app/translations/i18next-translation';
+import Contact from '@/app/section/contact/contact'
+import { useTranslation } from '@/app/lib/text/text-provider';
 
+// Contacto ya no esta en el menu: va al final de Nosotros (#contacto).
+// /section/contact sigue existiendo para los enlaces viejos.
 export default function About({ includeMeta = true, sectionId = 'about' }) {
     const { t } = useTranslation();
     return (
@@ -14,8 +15,8 @@ export default function About({ includeMeta = true, sectionId = 'about' }) {
             {includeMeta && <MetaHead title={t('navbar.about')} />}
             <OurTeam />
             <OurValues />
-            <OurWork />
             <OurScope />
+            <Contact includeMeta={false} sectionId="contacto" />
         </section>
     )
 }
